@@ -62,7 +62,7 @@ Há três formas de instalar. Todas criam o app `qlik-acelerador` e o job `qlik-
 
 1. Em **Workspace → Create → Git folder**, cole a URL deste repositório.
 2. Abra o notebook `instalar/Instalar_pelo_workspace`, conecte em Serverless e clique em **Run all**.
-3. Preencha o catálogo no topo da página. O warehouse e o modelo aparecem em listas para escolher.
+3. Na primeira execução, os campos aparecem no topo da página e o notebook para, sem erro, avisando o que falta. Preencha o catálogo; o warehouse e o modelo aparecem em listas para escolher.
 4. Clique em **Run all** de novo. Em 5 a 10 minutos aparece o link do app.
 
 ### Caminho B · Pelo terminal, com instalação guiada

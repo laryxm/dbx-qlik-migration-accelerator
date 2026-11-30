@@ -3,7 +3,7 @@
 # MAGIC <div style="background:#1B3139;padding:28px 32px;border-radius:10px;font-family:'DM Sans',Arial,sans-serif;">
 # MAGIC <div style="color:#FF3621;font-size:13px;letter-spacing:2px;font-weight:700;">ACELERADOR QLIK · INSTALAÇÃO</div>
 # MAGIC <div style="color:#FFFFFF;font-size:30px;font-weight:700;margin-top:6px;">Instalar pelo workspace, sem linha de comando</div>
-# MAGIC <p style="color:#C7D0D4;font-size:16px;line-height:1.5;margin:10px 0 0 0;">Preencha os campos no topo da página e clique em <b>Run all</b>. Este notebook cria o job do acelerador, publica o app no Databricks Apps, prepara os schemas e dá as permissões ao app. Leva de 5 a 10 minutos. No fim, aparece o link do app.</p>
+# MAGIC <p style="color:#C7D0D4;font-size:16px;line-height:1.5;margin:10px 0 0 0;">Clique em <b>Run all</b>: os campos aparecem no topo da página e o notebook para. Preencha e clique em <b>Run all</b> de novo. Este notebook cria o job do acelerador, publica o app no Databricks Apps, prepara os schemas e dá as permissões ao app. Leva de 5 a 10 minutos. No fim, aparece o link do app.</p>
 # MAGIC </div>
 
 # COMMAND ----------
@@ -24,7 +24,9 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 
-# DBTITLE 1,Campos da instalação (preencha no topo da página)
+# DBTITLE 1,Campos da instalação (aparecem no topo da página)
+# Esta célula só cria os campos. Quem lê os valores é a próxima célula: no Run all, o notebook
+# não espera o preenchimento, então ler os campos aqui mesmo traria tudo vazio.
 from databricks.sdk import WorkspaceClient
 w = WorkspaceClient()
 
@@ -37,15 +39,29 @@ dbutils.widgets.dropdown("modelo", "databricks-claude-sonnet-5-5" if "databricks
                          modelos or ["nenhum"], "3. Modelo de IA")
 dbutils.widgets.text("prefixo_schema", "qlik_acel", "4. Prefixo dos schemas")
 dbutils.widgets.text("app_nome", "qlik-acelerador", "5. Nome do app")
+print("Campos criados no topo da página. Preencha o catálogo, confira warehouse e modelo e clique em Run all.")
 
+# COMMAND ----------
+
+# DBTITLE 1,Conferir os campos
+# Lê os campos preenchidos. Na primeira execução o catálogo ainda está vazio: o notebook para aqui,
+# sem erro, e a instalação segue no próximo Run all.
 CATALOGO = dbutils.widgets.get("catalogo").strip()
 WAREHOUSE_ID = armazens.get(dbutils.widgets.get("warehouse"))
 MODELO = dbutils.widgets.get("modelo")
 PREFIXO = dbutils.widgets.get("prefixo_schema").strip()
 APP_NOME = dbutils.widgets.get("app_nome").strip()
-assert CATALOGO, "Preencha o campo 1 (catálogo) no topo da página e rode de novo."
-assert WAREHOUSE_ID, "Nenhum SQL warehouse disponível: crie um em SQL Warehouses e rode de novo."
-assert MODELO != "nenhum", "Nenhum endpoint de foundation model encontrado em Serving."
+
+faltando = []
+if not CATALOGO:
+    faltando.append("o campo 1 (catálogo) está vazio: preencha no topo da página")
+if not WAREHOUSE_ID:
+    faltando.append("nenhum SQL warehouse disponível: crie um em SQL Warehouses")
+if MODELO == "nenhum":
+    faltando.append("nenhum endpoint de foundation model encontrado em Serving")
+if faltando:
+    dbutils.notebook.exit("Instalação parada antes de começar: " + "; ".join(faltando)
+                          + ". Depois de resolver, clique em Run all de novo.")
 
 caminho = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
 REPO = caminho.rsplit("/", 2)[0]          # .../<repositorio>/instalar/Instalar_pelo_workspace
