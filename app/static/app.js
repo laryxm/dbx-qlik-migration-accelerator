@@ -308,22 +308,24 @@ const DESCR = {
 const GRUPOS = { ambiente: "Ambiente", ia: "Inteligência artificial", triagem: "Triagem do inventário", conversao: "Conversão", revisao: "Revisão humana", paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação" };
 
 async function pgEntrada(el) {
+  ENTRADA_CONFERIDA = null;
   const [c, catalogos] = await Promise.all([api("/api/config"), api("/api/catalogos")]);
   const cfg = JSON.parse(JSON.stringify(c.efetiva));
   cfg.ambiente ||= {}; cfg.entrada ||= {}; cfg.isolamento ||= {};
   const iso = cfg.isolamento;
   const legado = iso.entrada_legada || cfg.entrada.volume;
   let revisao = 0, sequenciaPrevia = 0, previa = null;
-  const listaCatalogos = `<datalist id="catalogos-disponiveis">${catalogos.catalogos.map(n=>`<option value="${esc(n)}"></option>`).join("")}</datalist>`;
+  const opcoesCatalogos = (atual) => '<option value="">Selecione um catálogo existente</option>' + catalogos.catalogos.map(n=>`<option value="${esc(n)}" ${n===atual?"selected":""}>${esc(n)}</option>`).join("");
   const sugerido = catalogos.catalogos.includes(catalogos.sugerido) ? catalogos.sugerido : "";
-  const modoSalvo = iso.versao_interface === 2 ? cfg.ambiente.modo : "";
-  el.innerHTML = listaCatalogos + cartao("1. Escolha o modo de uso", `<div class="modos-entrada">
+  // Não antecipar os catálogos com base na configuração de uma visita anterior.
+  const modoSalvo = "";
+  el.innerHTML = cartao("1. Modo de execução", `<div class="modos-entrada">
     <label class="modo-entrada"><input type="radio" name="modo-entrada" value="demo" ${modoSalvo === "demo" ? "checked" : ""}><span><b>Demonstração</b><small>Usa uma amostra fictícia. Entradas e resultados ficam em um único catálogo, com schemas próprios da demo.</small></span></label>
     <label class="modo-entrada"><input type="radio" name="modo-entrada" value="cliente" ${modoSalvo === "cliente" ? "checked" : ""}><span><b>Ambiente de desenvolvimento</b><small>Usa suas exportações do Qlik e suas origens de dados. Nenhum dado fictício é gerado.</small></span></label>
     </div>`) + `<div id="entrada-destinos" hidden>` +
-    cartao("2. Selecione onde trabalhar", `<div id="campos-demo"><label class="campo"><div class="n">Catálogo da demonstração</div><input type="text" id="catalogo-demo" list="catalogos-disponiveis" value="${esc(iso.catalogo_demo || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label></div>
-      <div id="campos-dev" class="duas"><label class="campo"><div class="n">Catálogo de entrada</div><input type="text" id="catalogo-entrada" list="catalogos-disponiveis" value="${esc(iso.catalogo_entrada || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Onde ficam os arquivos exportados e, se já existirem, as tabelas de origem.</div></label>
-      <label class="campo"><div class="n">Catálogo de saída</div><input type="text" id="catalogo-saida" list="catalogos-disponiveis" value="${esc(iso.catalogo_saida || iso.catalogo_cliente || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Onde o acelerador cria as transformações, tabelas e métricas. Pode ser o mesmo catálogo de entrada.</div></label></div>
+    cartao("2. Selecione onde trabalhar", `<div id="campos-demo"><label class="campo"><div class="n">Catálogo da demonstração</div><select id="catalogo-demo">${opcoesCatalogos(iso.catalogo_demo || sugerido)}</select><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label></div>
+      <div id="campos-dev" class="duas"><label class="campo"><div class="n">Catálogo de entrada</div><select id="catalogo-entrada">${opcoesCatalogos(iso.catalogo_entrada || sugerido)}</select><div class="d">Onde ficam os arquivos exportados e, se já existirem, as tabelas de origem.</div></label>
+      <label class="campo"><div class="n">Catálogo de saída</div><select id="catalogo-saida">${opcoesCatalogos(iso.catalogo_saida || iso.catalogo_cliente || sugerido)}</select><div class="d">Onde o acelerador cria as transformações, tabelas e métricas. Pode ser o mesmo catálogo de entrada.</div></label></div>
       <div id="entrada-resumo" aria-live="polite"></div>
       <details id="entrada-avancada"><summary>Origens existentes e opções avançadas</summary><div class="opcoes-entrada">
         <div id="opcoes-dev"><label class="campo"><div class="n">Schema das tabelas de origem (opcional)</div><select id="schema-origem"><option value="">Ainda não informado — começar pelo planejamento</option></select><div class="d">Selecione o schema já ingerido no catálogo de entrada. O acelerador não simula origens de desenvolvimento.</div></label>
@@ -460,7 +462,7 @@ async function pgEntrada(el) {
     }catch(erro){$("#retorno-entrada",el).innerHTML=explica("NÃO FOI POSSÍVEL CONFERIR",esc(erro.message),"laranja");}
     finally{botao.disabled=false;}
   };
-  if(modoSalvo)el.querySelector(`input[name="modo-entrada"][value="${modoSalvo}"]`)?.dispatchEvent(new Event("change"));
+  invalidar();
 }
 
 function pgLimpezaDemo(el, salvar) {
@@ -1011,7 +1013,7 @@ async function pgDiario(el) {
 (async () => {
   try {
     CTX = await api("/api/contexto");
-    if (CTX.erro_isolamento && !location.hash) location.hash = "entrada";
+    if (!location.hash) location.hash = "entrada";
     $("#contexto").innerHTML = `${esc(CTX.usuario)}<br>${esc(CTX.catalogo)} · ${esc(CTX.prefixo)}_* · job <a href="${CTX.job_url}" target="_blank">${CTX.job_id}</a>`;
     $("#rodape-menu").innerHTML = `Controle: <span class="mono">${esc(CTX.schema_ctrl)}</span><br>Modelo: ${esc(CTX.endpoint)}`;
     api("/api/visao").then((v) => { PENDENTES = v.pendentes || 0; montarMenu((location.hash.slice(1) || "inicio").split("/")[0]); }).catch(() => {});

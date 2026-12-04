@@ -110,8 +110,8 @@ Os QVDs de extração não precisam vir completos, porque os dados de origem che
 
 Na aba **1 · Entrada de dados**:
 
-1. **Modo:** é a primeira escolha. Demonstração gera apenas a amostra fictícia quando o fluxo for executado. Ambiente de desenvolvimento usa suas exportações e nunca executa a etapa 02.
-2. **Catálogo(s):** na demo, selecione um único catálogo; no desenvolvimento, selecione entrada e saída, que podem ser iguais. O combobox sugere catálogos visíveis. Se um catálogo existente ainda não aparece para o app, informe seu nome; ele será validado antes de criar qualquer estrutura. O app não cria catálogos.
+1. **Modo:** é a primeira escolha. Ao abrir a Entrada, nenhum modo é antecipado a partir de uma visita anterior; os catálogos só aparecem depois dessa escolha. Demonstração gera apenas a amostra fictícia quando o fluxo for executado. Ambiente de desenvolvimento usa suas exportações e nunca executa a etapa 02.
+2. **Catálogo(s):** na demo, selecione um único catálogo; no desenvolvimento, selecione entrada e saída, que podem ser iguais. O combobox permite selecionar somente catálogos existentes e acessíveis ao app. Se o destino não aparecer, solicite acesso ao administrador e recarregue a lista; não é necessário digitar nomes. O app não cria catálogos.
 3. **Resumo de recursos:** a tela exibe cada schema e volume, sua finalidade e se existe ou será criado. Não é necessário digitar ou montar uma pasta de entrada.
 4. **Preparar estrutura:** cria somente os recursos apresentados. Não copia amostra nem executa migração. Aguarde concluir antes de enviar arquivos.
 5. **Opções avançadas:** informe o schema das origens já ingeridas, a onda ou um volume existente, apenas se necessário. O desenvolvimento não pode ler schemas ou volumes reservados à demo. Volumes existentes não são adotados como recursos descartáveis.
