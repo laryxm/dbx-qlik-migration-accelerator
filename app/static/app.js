@@ -7,11 +7,13 @@ const dataHora = (v) => { if (!v) return ""; const d = typeof v === "number" ? n
 
 let CTX = null;
 let timer = null;
+let ENTRADA_CONFERIDA = null; // confirmação só em memória; recarregar exige conferir novamente
 
 async function api(caminho, opts = {}) {
   const r = await fetch(caminho, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
   const corpo = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(corpo.erro || corpo.detail || `Erro ${r.status}`);
+  if (opts.method && ["/api/config", "/api/coleta/upload", "/api/entrada/preparar"].includes(caminho)) ENTRADA_CONFERIDA = null;
   return corpo;
 }
 function avisar(msg, erro = false) {
@@ -165,7 +167,7 @@ function pgComoUsar(el) {
         ${link ? `<div style="margin-top:10px"><a class="botao sec" href="${link[0]}">${link[1]}</a></div>` : ""}</div></div>`;
   el.innerHTML = explica("EM UMA FRASE", `Você envia o que foi exportado do Qlik, o acelerador descobre o que precisa ser migrado, gera o código Databricks com IA, você aprova o que a IA não teve certeza, e no fim cada tabela e cada métrica é comparada com o número do Qlik. Quase tudo já vem configurado: no ambiente do cliente, o que precisa ser informado é <b>o modo</b>, <b>onde estão as tabelas de origem</b> e, se for o caso, <b>o volume onde já estão os arquivos</b>.`) +
     passo(0, "Conferir os pré-requisitos (uma vez)", "Abra <a href=\"#prereqs\">Pré-requisitos</a>. Se algum item estiver vermelho, a tela mostra o comando para o administrador do workspace resolver.", "Nada.", "Confirmação de que warehouse, catálogo, volume, modelo de IA e job estão acessíveis.", ["#prereqs", "Abrir Pré-requisitos"]) +
-    passo(1, "Entrada de dados", `Numa tela só: escolha o <b>modo</b> (<i>Demonstração</i> ou <i>Ambiente do cliente</i>), diga onde estão as <b>tabelas de origem</b> no Lakehouse e <b>indique o volume</b> onde estão os QVDs, scripts e medidas, ou envie esses arquivos pelo próprio app. Dê um nome à <b>onda</b>. A tela confere o pacote e mostra o que falta. No modo demonstração, nada precisa ser preenchido.`, "Modo, schema das origens, volume dos arquivos (ou o .zip), nome da onda. Arquivos: inventário (.csv), load scripts (.qvs), QVDs ou cabeçalhos (.qvd), medidas dos apps (.json) e tabelas exportadas (.csv).", "Configuração salva e checagem do pacote: o que está ok e o que falta.", ["#entrada", "Abrir Entrada de dados"]) +
+    passo(1, "Entrada de dados", `Numa tela só: escolha o <b>modo</b> (<i>Demonstração</i> ou <i>Ambiente do cliente</i>), diga onde estão as <b>tabelas de origem</b> no Lakehouse e <b>indique o volume</b> onde estão os QVDs, scripts e medidas, ou envie esses arquivos pelo próprio app. Dê um nome à <b>onda</b>. A tela confere o pacote e mostra o que falta. A demonstração exige um catálogo exclusivo, pasta isolada e confirmação da conferência antes de executar.`, "Modo, schema das origens, volume dos arquivos (ou o .zip), nome da onda. Arquivos: inventário (.csv), load scripts (.qvs), QVDs ou cabeçalhos (.qvd), medidas dos apps (.json) e tabelas exportadas (.csv).", "Configuração salva e checagem do pacote: o que está ok e o que falta.", ["#entrada", "Abrir Entrada de dados"]) +
     passo(2, "Executar o fluxo", "Clique em <b>Executar selecionados</b> com todos os passos marcados. Na amostra, leva cerca de 12 minutos. A tela atualiza sozinha.", "Nada além do que já foi enviado.", "Inventário triado, linhagem, código gerado, pipeline do que foi aprovado automaticamente, metric views e paridade.", ["#executar", "Abrir Executar"]) +
     passo(3, "Conferir a triagem", "Veja quantas tabelas lógicas entram no escopo e por quê. Se um limite não fizer sentido para o cliente (por exemplo, quantos dias sem atualizar é \"parado\"), ajuste em Ajustes avançados → Triagem e rode só o passo 03.", "Opcional: ajustes nos limites.", "Lista do que migrar, eleger, revisar, arquivar ou descartar.", ["#triagem", "Abrir Triagem"]) +
     passo(4, "Conferir a linhagem", "Cada medida do app é rastreada até a coluna da tabela de origem. É assim que se define o escopo mínimo: só entra o que sustenta as métricas em uso.", "Nada.", "Grafo, origens de cada métrica e alertas de semântica Qlik.", ["#linhagem", "Abrir Linhagem"]) +
@@ -306,10 +308,89 @@ const DESCR = {
 const GRUPOS = { ambiente: "Ambiente", ia: "Inteligência artificial", triagem: "Triagem do inventário", conversao: "Conversão", revisao: "Revisão humana", paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação" };
 
 async function pgEntrada(el) {
-  el.innerHTML = `<div id="ent-a"></div><div id="ent-b"></div>`;
-  const a = $("#ent-a", el), b = $("#ent-b", el);
-  await pgConfig(a, null, "essencial");
-  await pgColeta(b);
+  const { efetiva } = await api("/api/config");
+  const cfg = JSON.parse(JSON.stringify(efetiva));
+  cfg.ambiente ||= { modo: "cliente", onda: "onda_1" };
+  cfg.entrada ||= {};
+  cfg.isolamento ||= {};
+  const iso = cfg.isolamento;
+  if (!efetiva.isolamento) iso.entrada_legada ||= cfg.entrada.volume || CTX.volume;
+  iso.catalogo_cliente ||= CTX.catalogo_instalacao;
+  let modoAnterior = cfg.ambiente.modo || "cliente";
+  const padrao = () => {
+    const m = $("#ent-modo", el).value;
+    const cat = $(m === "demo" ? "#cat-demo" : "#cat-cliente", el).value.trim();
+    return cat ? `/Volumes/${cat}/${CTX.prefixo}_ctrl/arquivos/entrada/${m}` : "";
+  };
+  el.innerHTML = explica("DEMO E CLIENTE SÃO DESTINOS DIFERENTES", "Cada modo usa um catálogo próprio. A tela lista os arquivos e os objetos de destino antes de executar. Arquivos antigos nunca são apagados ou movidos automaticamente. Trocar só o nome da onda não isola os dados.") +
+    ((cfg.entrada.volume || iso.entrada_legada) ? explica("ENTRADA LEGADA PRESERVADA", `A configuração antiga aponta para <code>${esc(cfg.entrada.volume || iso.entrada_legada)}</code>. O conteúdo não foi alterado. Escolha uma pasta isolada abaixo e copie para ela apenas os arquivos da onda, depois da sua revisão.`, "laranja") : "") +
+    cartao("1a. Catálogos e modo", `<div class="duas">
+      <label class="campo"><div class="n">Catálogo dos dados do cliente</div><input id="cat-cliente" value="${esc(iso.catalogo_cliente)}" placeholder="catalogo_cliente"><div class="d">Catálogo existente e autorizado. Bronze do cliente não pode apontar para a demo.</div></label>
+      <label class="campo"><div class="n">Catálogo exclusivo da demonstração</div><input id="cat-demo" value="${esc(iso.catalogo_demo || "")}" placeholder="catalogo_demo"><div class="d">Precisa ser diferente do catálogo do cliente. Vazio = demonstração indisponível.</div></label></div>
+      <label class="campo"><div class="n">Modo desta execução</div><select id="ent-modo"><option value="cliente" ${modoAnterior === "cliente" ? "selected" : ""}>Ambiente do cliente — sem geração fictícia</option><option value="demo" ${modoAnterior === "demo" ? "selected" : ""}>Demonstração — somente no catálogo exclusivo</option></select></label>
+      <div id="origens-cliente"><label class="campo"><div class="n">Origens no Lakehouse (opcional para planejamento)</div><input id="ent-bronze" value="${esc(cfg.ambiente.schema_bronze || "")}" placeholder="catalogo.schema"><div class="d">Sem ingestão disponível, use apenas os passos de planejamento. Nenhuma origem real será simulada.</div></label></div>
+      <p class="d">Configuração administrativa em <code>${esc(CTX.catalogo_instalacao)}.${esc(CTX.prefixo)}_ctrl</code>. Resultados, sandbox e arquivos usam o catálogo do modo escolhido.</p>`) +
+    cartao("1b. Pasta e onda", `<label class="campo"><div class="n">Pasta de entrada do modo escolhido</div><div class="acoes"><input id="ent-pasta" value="${esc(iso[`volume_${modoAnterior}`] || "")}" placeholder="/Volumes/catalogo/schema/volume/pasta"><button id="ent-padrao" class="sec" type="button">Usar pasta isolada padrão</button></div><div class="d">O catálogo da pasta precisa ser o do modo. Demo e cliente não podem compartilhar pasta, nem usar uma dentro da outra.</div></label>
+      <div class="duas"><label class="campo"><div class="n">Onda</div><input id="ent-onda" value="${esc(cfg.ambiente.onda || "onda_1")}"></label><label class="campo"><div class="n">Responsável técnico</div><input id="ent-dono" value="${esc(cfg.ambiente.dono || "")}" placeholder="vazio = quem executa"></label></div>
+      <div class="acoes"><button id="ent-conferir">Salvar e conferir destino e arquivos</button><button id="ent-preparar" class="sec">Preparar destino, sem gerar dados</button></div><div id="ent-retorno" aria-live="polite"></div>`) +
+    `<div id="ent-conferencia"></div><div id="ent-upload"></div>`;
+  const invalidar = () => {
+    ENTRADA_CONFERIDA = null;
+    $("#ent-conferencia", el).innerHTML = explica("CONFERÊNCIA PENDENTE", "Salve e confira o destino. Depois revise catálogo, pastas, arquivos e objetos existentes e marque a confirmação.");
+    $("#ent-upload", el).innerHTML = "";
+  };
+  const atualizarModo = () => {
+    iso[`volume_${modoAnterior}`] = $("#ent-pasta", el).value.trim() || null;
+    modoAnterior = $("#ent-modo", el).value;
+    $("#ent-pasta", el).value = iso[`volume_${modoAnterior}`] || padrao();
+    $("#origens-cliente", el).hidden = modoAnterior !== "cliente";
+    invalidar();
+  };
+  if (!$("#ent-pasta", el).value) $("#ent-pasta", el).value = padrao();
+  $("#origens-cliente", el).hidden = modoAnterior !== "cliente";
+  $("#ent-modo", el).onchange = atualizarModo;
+  $("#ent-padrao", el).onclick = () => { $("#ent-pasta", el).value = padrao(); invalidar(); };
+  el.querySelectorAll("input").forEach(i => i.addEventListener("input", invalidar));
+  const salvar = async () => {
+    cfg.ambiente.modo = $("#ent-modo", el).value;
+    cfg.ambiente.onda = $("#ent-onda", el).value.trim() || "onda_1";
+    cfg.ambiente.dono = $("#ent-dono", el).value.trim() || null;
+    cfg.ambiente.schema_bronze = $("#ent-bronze", el).value.trim() || null;
+    iso.catalogo_cliente = $("#cat-cliente", el).value.trim();
+    iso.catalogo_demo = $("#cat-demo", el).value.trim() || null;
+    iso[`volume_${cfg.ambiente.modo}`] = $("#ent-pasta", el).value.trim() || null;
+    if (cfg.entrada.volume) iso.entrada_legada ||= cfg.entrada.volume;
+    cfg.entrada.volume = null; // preserva a referência em isolamento.entrada_legada, sem reutilizar os arquivos
+    await api("/api/config", { method: "PUT", body: JSON.stringify(cfg) });
+    CTX = await api("/api/contexto");
+  };
+  $("#ent-conferir", el).onclick = async () => {
+    invalidar();
+    const botao = $("#ent-conferir", el); botao.disabled = true;
+    try {
+      await salvar();
+      const r = await api("/api/entrada/conferir", { method: "POST", body: "{}" });
+      const a = r.ambiente;
+      $("#ent-conferencia", el).innerHTML = cartao("1c. Conferência prática antes da execução", `
+        <table><tbody><tr><th>Modo</th><td><b>${esc(a.modo)}</b></td></tr><tr><th>Catálogo de dados</th><td><code>${esc(a.catalogo)}</code></td></tr><tr><th>Controle</th><td><code>${esc(a.controle)}</code></td></tr><tr><th>Bronze</th><td><code>${esc(a.bronze)}</code></td></tr><tr><th>Entrada</th><td><code>${esc(a.entrada)}</code></td></tr></tbody></table>
+        ${tabela(Object.entries(a.pastas).map(([tipo, pasta]) => ({ tipo, pasta })), [{t:"Tipo",k:"tipo"},{t:"Pasta efetiva",k:"pasta"}])}
+        <h4>${fmt(r.total)} arquivo(s) já encontrados</h4>${tabela(r.arquivos, [{t:"Arquivo relativo à entrada",k:"caminho"},{t:"Bytes",k:"bytes",num:1},{t:"Modificado",k:"modificado",f:dataHora}], {vazio:"Pasta vazia ou ainda não criada."})}
+        <h4>Objetos já existentes nos schemas de destino</h4>${tabela(r.schemas_existentes, [{t:"Schema",k:"table_schema"},{t:"Objetos",k:"objetos",num:1}], {vazio:"Nenhum objeto visível nos schemas de dados deste destino."})}
+        ${r.avisos.map(x => explica("ATENÇÃO", esc(x), "laranja")).join("")}
+        ${r.bloqueios.map(x => explica("EXECUÇÃO BLOQUEADA", esc(x), "laranja")).join("")}
+        ${r.ok ? `<label class="check"><input id="ent-confirmar" type="checkbox"><span>Conferi o modo, o catálogo, as pastas e todos os arquivos listados. Confirmo o uso deste destino${r.total ? " e o reaproveitamento destes arquivos" : ""}. Nenhum arquivo antigo deve ser apagado.</span></label><a class="botao sec" href="#executar">Seguir para executar</a>` : ""}`);
+      if (r.ok) $("#ent-confirmar", el).onchange = ev => { ENTRADA_CONFERIDA = ev.target.checked ? { conferencia_id: r.conferencia_id, confirmado: true } : null; };
+      if (r.ok && a.modo === "cliente") {
+        try { await pgColeta($("#ent-upload", el)); } catch (erro) { $("#ent-upload", el).innerHTML = explica("DESTINO AINDA NÃO PREPARADO", esc(erro.message) + " Use Preparar destino, sem gerar dados, aguarde a etapa 01 e confira novamente.", "laranja"); }
+      }
+    } catch (erro) { $("#ent-retorno", el).innerHTML = explica("NÃO FOI POSSÍVEL CONFERIR", esc(erro.message), "laranja"); }
+    finally { botao.disabled = false; }
+  };
+  $("#ent-preparar", el).onclick = async () => {
+    try { invalidar(); await salvar(); const r = await api("/api/entrada/preparar", { method:"POST", body:"{}" }); avisar(`Preparação ${r.run_id} iniciada. Aguarde terminar e confira novamente. Nenhum dado fictício será gerado.`); await vigiarExecucao(); }
+    catch (erro) { avisar(erro.message, true); }
+  };
+  invalidar();
 }
 
 async function pgConfig(el, _arg, parte = "avancado") {
@@ -493,10 +574,15 @@ const DESC_PASSO = {
   "08_paridade": ["Paridade", "N1 volume, N2 somas, N3 linha a linha, N4 métricas contra o app."],
 };
 async function pgExecutar(el) {
-  const sel = new Set(CTX.passos);
+  if (CTX.erro_isolamento) {
+    el.innerHTML = explica("EXECUÇÃO BLOQUEADA", esc(CTX.erro_isolamento), "laranja") + '<a class="botao" href="#entrada">Configurar e conferir Entrada de dados</a>';
+    return;
+  }
+  const permitidos = CTX.passos.filter(p => CTX.modo === "demo" || p !== "02_simular_ambiente_qlik");
+  const sel = new Set(permitidos);
   let iniciando = false;
   const desenhar = () => {
-    $("#passos", el).innerHTML = CTX.passos.map((p, i) => `<label class="passo ${sel.has(p) ? "sel" : ""}"><input type="checkbox" data-p="${p}" ${sel.has(p) ? "checked" : ""}>
+    $("#passos", el).innerHTML = CTX.passos.map((p, i) => `<label class="passo ${sel.has(p) ? "sel" : ""}"><input type="checkbox" data-p="${p}" ${sel.has(p) ? "checked" : ""} ${permitidos.includes(p) ? "" : "disabled"}>
       <div class="t">${String(i + 1).padStart(2, "0")} · ${DESC_PASSO[p][0]}</div><div class="d">${DESC_PASSO[p][1]}</div></label>`).join("");
     $("#passos", el).querySelectorAll("input").forEach((i) => i.onchange = () => { i.checked ? sel.add(i.dataset.p) : sel.delete(i.dataset.p); desenhar(); });
   };
@@ -504,7 +590,7 @@ async function pgExecutar(el) {
     explica("DICA", `Na primeira vez, rode tudo. Depois de aprovar ou rejeitar objetos na revisão, rode só <b>05 a 08</b> (rejeitados são reconvertidos com a sua orientação). Mudou a triagem? Rode <b>03</b>. Só uma execução roda por vez: enquanto ela estiver em andamento, o botão fica travado e o progresso aparece aqui e no topo de todas as telas.`) +
     cartao("Passos", `<div class="passos" id="passos"></div>
       <div class="acoes" style="margin-top:14px">
-        <div style="width:220px"><select id="modo" title="Vazio = o modo salvo em Entrada de dados"><option value="">modo salvo em Entrada de dados</option><option value="demo">Demonstração</option><option value="cliente">Ambiente do cliente</option></select></div>
+        <div><b>Modo: ${esc(CTX.modo)}</b> · catálogo <code>${esc(CTX.catalogo)}</code><br><a href="#entrada">Trocar destino ou conferir arquivos na Entrada de dados</a></div>
         <div style="width:200px"><input type="text" id="onda" placeholder="onda salva em Entrada de dados" title="Lote da migração em andamento; vai como tag em tudo que for criado"></div>
         <button id="tudo" class="sec">Selecionar tudo</button><button id="pos" class="sec">Só 05 a 08</button><button id="ir">Executar selecionados</button>
         <span id="motivo-trava" style="font-size:12.5px;color:var(--cinza-2)"></span>
@@ -552,14 +638,15 @@ async function pgExecutar(el) {
   aoMudarExecucao = painel;
   painel();
 
-  $("#tudo", el).onclick = () => { CTX.passos.forEach((p) => sel.add(p)); desenhar(); };
+  $("#tudo", el).onclick = () => { permitidos.forEach((p) => sel.add(p)); desenhar(); };
   $("#pos", el).onclick = () => { sel.clear(); CTX.passos.slice(4).forEach((p) => sel.add(p)); desenhar(); };
   $("#ir", el).onclick = async () => {
     if (!sel.size) return avisar("Selecione ao menos um passo.", true);
+    if (!ENTRADA_CONFERIDA) return avisar("Abra Entrada de dados, confira catálogo e arquivos e marque a confirmação antes de executar.", true);
     const ir = $("#ir", el);
     iniciando = true; ir.disabled = true; ir.textContent = "Iniciando…";      // trava na hora: evita cliques repetidos
     try {
-      const r = await api("/api/executar", { method: "POST", body: JSON.stringify({ passos: CTX.passos.filter((p) => sel.has(p)), modo: $("#modo", el).value || null, onda: $("#onda", el).value || null }) });
+      const r = await api("/api/executar", { method: "POST", body: JSON.stringify({ passos: CTX.passos.filter((p) => sel.has(p)), modo: CTX.modo, onda: $("#onda", el).value || null, ...ENTRADA_CONFERIDA }) });
       avisar(`Execução ${r.run_id} iniciada. O progresso aparece logo acima.`);
       window.scrollTo({ top: 0, behavior: "smooth" });
       await vigiarExecucao(); carregarRuns();
@@ -821,6 +908,7 @@ async function pgDiario(el) {
 (async () => {
   try {
     CTX = await api("/api/contexto");
+    if (CTX.erro_isolamento && !location.hash) location.hash = "entrada";
     $("#contexto").innerHTML = `${esc(CTX.usuario)}<br>${esc(CTX.catalogo)} · ${esc(CTX.prefixo)}_* · job <a href="${CTX.job_url}" target="_blank">${CTX.job_id}</a>`;
     $("#rodape-menu").innerHTML = `Controle: <span class="mono">${esc(CTX.schema_ctrl)}</span><br>Modelo: ${esc(CTX.endpoint)}`;
     api("/api/visao").then((v) => { PENDENTES = v.pendentes || 0; montarMenu((location.hash.slice(1) || "inicio").split("/")[0]); }).catch(() => {});

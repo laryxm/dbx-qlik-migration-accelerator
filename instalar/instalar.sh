@@ -105,7 +105,7 @@ ok "App no ar"
 
 # --------------------------------------------------------------------- 5. passo 01
 titulo "5/6 · Preparando o ambiente (passo 01: schemas, volume e permissões do app)"
-databricks bundle run acelerador_fluxo --only 01_preparar_ambiente "${VARS[@]}"
+databricks bundle run acelerador_fluxo --only 01_preparar_ambiente --params modo=cliente,apenas_preparar=true "${VARS[@]}"
 ok "Ambiente preparado"
 
 # --------------------------------------------------------------------- 6. link
@@ -114,5 +114,5 @@ URL=$(databricks apps get "$APP_NOME" -p "$PERFIL" -o json | python3 -c "import 
 echo
 echo "${verde}Abra o acelerador:${fim} $URL"
 echo
-echo "Comece pela aba 'Como usar'. No modo Demonstração, vá em Executar e rode tudo."
+echo "Abra Entrada de dados: escolha catálogos separados para cliente e demo, confira os arquivos e confirme antes de executar. A instalação não gera amostra."
 echo "Se algum item de Pré-requisitos aparecer em vermelho, a própria tela mostra o comando para resolver."

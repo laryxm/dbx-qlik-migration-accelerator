@@ -28,7 +28,7 @@ variables:
     default: databricks-claude-sonnet-5-5
   app_nome:
     description: Nome do app no Databricks Apps (minúsculas, números e hífen).
-    default: qlik-acelerador
+    default: qlik-${workspace.current_user.domain_friendly_name}
 
 targets:
   padrao:

@@ -14,7 +14,13 @@ resources:
         - name: onda
           default: onda_1
         - name: modo
-          default: demo
+          default: ""
+        - name: conferencia_entrada
+          default: ""
+        - name: configuracao_execucao
+          default: ""
+        - name: apenas_preparar
+          default: "false"
         - name: modelo
           default: ${var.modelo}
         - name: app_nome

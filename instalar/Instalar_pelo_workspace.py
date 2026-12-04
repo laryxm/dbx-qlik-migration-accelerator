@@ -84,8 +84,8 @@ spec = dict(
     name=NOME_JOB, tasks=tarefas, max_concurrent_runs=1, tags={"gerado_por": "dbx-qlik-migration-accelerator"},
     description=f"Acelerador de migração Qlik para Databricks. Use pelo app {APP_NOME}.",
     parameters=[jobs.JobParameterDefinition(name=k, default=v) for k, v in {
-        "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "onda_1", "modo": "demo",
-        "modelo": MODELO, "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
+        "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "onda_1", "modo": "",
+        "conferencia_entrada": "", "configuracao_execucao": "", "apenas_preparar": "false", "modelo": MODELO, "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
 existente = list(w.jobs.list(name=NOME_JOB))
 if existente:
     JOB_ID = existente[0].job_id
@@ -134,7 +134,8 @@ assert st.get("state") == "SUCCEEDED", "A publicação do app falhou. Veja os lo
 # COMMAND ----------
 
 # DBTITLE 1,3. Preparar o ambiente (passo 01: schemas, volume e permissões do app)
-run = w.jobs.run_now(job_id=JOB_ID, only=["01_preparar_ambiente"])
+run = w.jobs.run_now(job_id=JOB_ID, only=["01_preparar_ambiente"],
+                     job_parameters={"apenas_preparar": "true", "modo": "cliente"})
 print(f"Executando o passo 01: {w.config.host}/jobs/{JOB_ID}/runs/{run.run_id}")
 while True:
     r = w.jobs.get_run(run.run_id)
@@ -142,6 +143,9 @@ while True:
         break
     time.sleep(10)
 print(f"Passo 01: {r.state.result_state.value if r.state.result_state else r.state.life_cycle_state.value}")
+assert r.state.result_state and r.state.result_state.value == "SUCCESS", (
+    "A preparação não concluiu. O legado foi preservado; veja a falha do passo 01. "
+    "Se este catálogo/prefixo já contém dados, use uma instalação limpa e configure a separação na tela Entrada.")
 
 # COMMAND ----------
 
@@ -150,5 +154,5 @@ url = w.api_client.do("GET", f"/api/2.0/apps/{APP_NOME}").get("url")
 displayHTML(f"""<div style="font-family:'DM Sans',Arial,sans-serif;border-left:6px solid #2B8A3E;background:#EBFBEE;border-radius:0 8px 8px 0;padding:18px 22px;">
 <div style="color:#2B8A3E;font-weight:700;letter-spacing:1px;font-size:13px;">INSTALAÇÃO CONCLUÍDA</div>
 <div style="font-size:18px;margin:6px 0;"><a href="{url}" target="_blank">Abrir o acelerador</a></div>
-<div style="color:#495057;font-size:14px;">Comece pela aba <b>Como usar</b>. No modo Demonstração, vá em <b>Executar</b> e rode tudo.<br>
+<div style="color:#495057;font-size:14px;">Abra <b>Entrada de dados</b>, escolha catálogos separados para demo e cliente e confira os arquivos antes de executar. A instalação não gera dados fictícios.<br>
 Se o passo 01 avisou que alguma permissão não pôde ser concedida, peça ao dono do catálogo para rodar os comandos listados na saída do job.</div></div>""")

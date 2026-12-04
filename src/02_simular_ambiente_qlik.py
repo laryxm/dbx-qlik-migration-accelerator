@@ -25,6 +25,16 @@ if MODO != "demo":
     CTRL.evento("02_simular_ambiente_qlik", "modo cliente: simulação pulada")
     CTRL.gravar()
     dbutils.notebook.exit("modo cliente: o passo de simulação não se aplica")
+# Defesa também para execução isolada deste notebook, fora do app.
+_verificacao_demo = iso.conferir_sdk(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO)
+if _verificacao_demo["bloqueios"] or _verificacao_demo["marcador"] != iso.vinculo(AMBIENTE_ISOLADO):
+    raise ValueError("Geração fictícia bloqueada: prepare e confira uma entrada exclusiva de demo no app. "
+                     + " ".join(_verificacao_demo["bloqueios"]))
+_aprovacao_run = iso.ler_json_local(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json")
+if not _aprovacao_run or _aprovacao_run.get("ambiente") != iso.vinculo(AMBIENTE_ISOLADO):
+    iso.exigir_confirmacao(_verificacao_demo, CONFERENCIA_ENTRADA, bool(CONFERENCIA_ENTRADA))
+if APENAS_PREPARAR:
+    dbutils.notebook.exit("apenas preparação: simulação não autorizada")
 import time as _t
 _t0 = _t.time()
 
