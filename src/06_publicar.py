@@ -72,7 +72,7 @@ for n, (ok, motivo) in sorted(decisao.items()):
 def txt(v):
     return (v or "").replace("'", "’").replace("\n", " ").strip()
 
-DIR_BUNDLE = f"{WS_DIR}/bundle_gerado"
+DIR_BUNDLE = f"{DIR_TRABALHO}/bundle_gerado"
 if os.path.exists(DIR_BUNDLE):
     shutil.rmtree(DIR_BUNDLE)
 os.makedirs(f"{DIR_BUNDLE}/src", exist_ok=True)

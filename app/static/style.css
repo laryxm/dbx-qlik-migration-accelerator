@@ -156,3 +156,31 @@ details summary { cursor: pointer; color: var(--teal); font-weight: 500; }
 
 .fluxo-camadas code { word-break: break-all; }
 .fluxo-camadas .cartao { overflow-x: visible; }
+
+/* Conferência de destinos: caminhos legíveis e formulário utilizável no celular. */
+.duas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.duas > *, .tres > *, .lado > *, .acoes > * { min-width: 0; }
+label.campo { width: 100%; }
+input[type=text], input[type=number], textarea, select { min-width: 0; max-width: 100%; }
+.acoes > input[type=text] { flex: 1 1 26rem; }
+.explica, #contexto, td code, .campo .d, .check { overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+@media (max-width: 1100px) { .duas { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  body { display: block; }
+  #menu { position: static; width: 100%; height: auto; }
+  .marca { padding: 12px 16px; }
+  #nav { display: flex; padding: 4px 0; overflow-x: auto; }
+  #nav .grupo, .rodape-menu { display: none; }
+  #nav a { flex: 0 0 auto; padding: 10px 12px; border-left: 0; border-bottom: 3px solid transparent; }
+  #nav a.ativo { border-bottom-color: var(--laranja); }
+  #topo { flex-direction: column; align-items: flex-start; padding: 16px; }
+  #contexto { text-align: left; }
+  #conteudo { padding: 16px 16px 48px; }
+  .cartao { padding: 16px; }
+  .passos { grid-template-columns: minmax(0, 1fr); }
+  .indicador { white-space: normal; }
+  .aviso { left: 16px; right: 16px; max-width: none; }
+  input[type=text], input[type=number], textarea, select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .pulso { animation: none; } .barra-prog span { transition: none; } }

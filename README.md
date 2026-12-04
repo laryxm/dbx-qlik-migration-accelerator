@@ -82,12 +82,12 @@ O script mostra os catálogos, warehouses e modelos disponíveis, instala tudo e
 ```bash
 databricks bundle deploy -p <perfil> --var="catalogo=<catalogo>" --var="warehouse_id=<id>"
 databricks bundle run acelerador -p <perfil> --var="catalogo=<catalogo>" --var="warehouse_id=<id>"
-databricks bundle run acelerador_fluxo --only 01_preparar_ambiente -p <perfil> --var="catalogo=<catalogo>" --var="warehouse_id=<id>"
+databricks bundle run acelerador_fluxo --only 01_preparar_ambiente --params modo=cliente,apenas_preparar=true -p <perfil> --var="catalogo=<catalogo>" --var="warehouse_id=<id>"
 ```
 
-Variáveis opcionais: `prefixo_schema` (padrão `qlik_acel`), `modelo` (padrão `databricks-claude-sonnet-5-5`) e `app_nome` (padrão `qlik-acelerador`).
+Variáveis opcionais: `prefixo_schema` (padrão `qlik_acel`), `modelo` (padrão `databricks-claude-sonnet-5-5`) e `app_nome` (no bundle, padrão `qlik-${workspace.current_user.domain_friendly_name}`; informe explicitamente `qlik-acelerador` para atualizar uma instalação com esse nome). Os instaladores guiados pedem o nome antes de publicar.
 
-Depois de instalar, abra o app e comece pela aba **Como usar**. Para conhecer o fluxo sem dados do cliente, use o modo **Demonstração** e execute todos os passos. A demonstração usa uma empresa fictícia e leva cerca de 12 minutos.
+A instalação prepara somente a estrutura, sem copiar amostra nem gerar dados. Abra **Entrada de dados** e configure o isolamento antes da primeira execução. Para a demonstração, escolha um catálogo exclusivo, diferente do catálogo do cliente, e uma pasta vazia. O app lista os destinos, os arquivos encontrados e os objetos já existentes; a execução exige sua confirmação explícita.
 
 ## 4. Migrar o seu ambiente Qlik
 
@@ -110,14 +110,26 @@ Os QVDs de extração não precisam vir completos, porque os dados de origem che
 
 Na aba **1 · Entrada de dados**:
 
-1. **Modo:** escolha Ambiente do cliente.
-2. **Tabelas de origem:** informe o `catálogo.schema` onde o Lakeflow Connect grava os dados. Se ainda não houver ingestão, o acelerador entrega a triagem, a linhagem e a especificação de ingestão de cada tabela.
-3. **Pasta de entrada:** envie os arquivos pelo app (um .zip resolve) ou informe o volume onde eles já estão.
-4. **Onda:** dê um nome ao lote que está sendo migrado agora, como `onda_1_custo_assistencial`. Esse nome vira tag em tudo o que for criado.
+1. **Catálogos:** informe um catálogo existente para o cliente e, se usar demo, outro catálogo exclusivo para ela. O app não cria catálogos automaticamente.
+2. **Modo:** escolha Ambiente do cliente. A etapa 02 fica desabilitada; o backend também a exclui e envia o modo explicitamente ao job.
+3. **Tabelas de origem:** informe o `catálogo.schema` onde a ingestão grava os dados. Ele não pode apontar para o catálogo de demo. Sem ingestão, execute apenas o planejamento.
+4. **Pasta de entrada:** use uma pasta do catálogo selecionado. O padrão é `/Volumes/<catalogo_do_modo>/<prefixo>_ctrl/arquivos/entrada/<modo>`. Demo e cliente não podem compartilhar nem sobrepor pastas. Os subdiretórios são `inventario`, `scripts`, `apps` e `qvd`.
+5. **Preparar destino, sem gerar dados:** cria estrutura e permissões, sem copiar amostra ou simular ERP. Aguarde concluir antes de enviar arquivos.
+6. **Onda:** dê um nome ao lote. Trocar a onda não muda o catálogo nem separa arquivos existentes; use uma nova pasta para cada pacote quando necessário.
+7. **Salvar e conferir:** revise catálogo, Bronze, controle, pastas, lista completa de arquivos e objetos já existentes. Marque a confirmação explícita. Qualquer alteração invalida a conferência; o servidor confere novamente antes de disparar o job.
+8. **Upload:** só no modo cliente. Não sobrescreve arquivos; colisões no pacote são recusadas antes da gravação. Depois de enviar, confira novamente.
 
-Depois, siga as abas na ordem numerada.
+Depois, siga as abas na ordem numerada. Cada execução disparada pelo app carrega um snapshot da configuração; alterações posteriores não mudam o catálogo de uma task que já está na fila. O nome do pipeline e os arquivos de trabalho gerados também incluem catálogo, prefixo e modo, para que uma execução cliente não altere os SQLs usados pelo pipeline da demo.
 
 Para a paridade ser justa, a recarga do Qlik e a ingestão das origens precisam ter a mesma data de corte. Outra opção é comparar só períodos fechados.
+
+### Instalação antiga com demo e cliente misturados
+
+Nada é apagado ou movido automaticamente. A configuração antiga é mostrada como legado. Arquivos conhecidos da demo bloqueiam a entrada cliente; uma pasta demo já preenchida sem vínculo também é bloqueada. Schemas de dados já preenchidos sem vínculo de origem não são adotados, para não reutilizar Gold misturado.
+
+Preserve o catálogo/volume antigo. Escolha catálogos de destino limpos e separados, prepare a estrutura e copie **somente os arquivos reais conferidos** para a nova entrada cliente. Não crie tabelas da demo para satisfazer erros de dependência. O arquivo `.qlik-ambiente.json` vincula a pasta e o destino ao modo; não deve ser editado para contornar a conferência.
+
+Para execução direta pelo job, `modo` vazio respeita a configuração salva. Todas as tasks exigem o parâmetro `conferencia_entrada` correspondente ao manifesto mostrado, ou o comprovante da etapa 01 na mesma execução; o caminho recomendado é conferir e disparar pelo app. App e runtime usam a mesma Files API para assinar os metadados, sem comparar relógios distintos do FUSE. A execução isolada do passo 02 também verifica o vínculo da demo. `apenas_preparar=true` deve ser usado somente com o passo 01.
 
 ## 5. Onde ficam os dados
 
@@ -191,6 +203,16 @@ app/                  o app (FastAPI + HTML)
 instalar/             instalação guiada (instalar.sh) e por notebook
 docs/                 diagrama e imagens
 ```
+
+## Testes de regressão
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+node --check app/static/app.js
+```
+
+Os testes usam arquivos sintéticos e SDK simulado. Não acessam workspace, modelo ou dados de cliente. Cobrem isolamento de catálogo/entrada, geração demo, confirmação invalidada por mudanças, preservação de arquivos e roteamento das consultas. A cópia do módulo de isolamento no app deve ser idêntica à de `src/`; a suíte verifica isso.
 
 ## Licença
 

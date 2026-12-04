@@ -39,11 +39,22 @@ CFG = _CFG_PADRAO
 if os.path.exists(ARQ_CONFIG):
     with open(ARQ_CONFIG, encoding="utf-8") as _f:
         CFG = _mesclar(_CFG_PADRAO, json.load(_f))
+_snapshot_execucao = _widget("configuracao_execucao", None)
+if _snapshot_execucao:
+    CFG = _mesclar(_CFG_PADRAO, json.loads(_snapshot_execucao))
 CFG["ambiente"]["catalogo"], CFG["ambiente"]["prefixo_schema"] = CATALOG, PREFIXO
 CFG["ambiente"]["onda"] = _widget("onda", CFG["ambiente"]["onda"])
-CFG["ambiente"]["modo"] = _widget("modo", CFG["ambiente"]["modo"])
-CFG["ia"]["endpoint"] = _widget("modelo", CFG["ia"]["endpoint"])          # endpoint de IA do workspace
-APP_NOME = _widget("app_nome", None)                                        # app do acelerador (recebe permissões no passo 01)
+# O default vazio do job respeita a escolha salva; nunca força a demo.
+CFG["ambiente"]["modo"] = _widget("modo", None) or CFG["ambiente"].get("modo", "cliente")
+CFG["ia"]["endpoint"] = _widget("modelo", CFG["ia"]["endpoint"])
+APP_NOME = _widget("app_nome", None)
+APENAS_PREPARAR = str(_widget("apenas_preparar", "false")).lower() == "true"
+CONFERENCIA_ENTRADA = _widget("conferencia_entrada", None)
+CATALOGO_INSTALACAO, VOLUME_CONFIG = CATALOG, VOLUME
+import isolamento as iso
+AMBIENTE_ISOLADO = iso.resolver_ambiente(CFG, CATALOGO_INSTALACAO, PREFIXO)
+CATALOG = AMBIENTE_ISOLADO["catalogo"]
+VOLUME = AMBIENTE_ISOLADO["volume"]
 
 AMB, IA, TRI, CONV, REV, PAR, SEG, PUB = (CFG[k] for k in
     ("ambiente", "ia", "triagem", "conversao", "revisao", "paridade", "seguranca", "publicacao"))
@@ -54,8 +65,8 @@ if MODO not in ("demo", "cliente"):
 if not AMB.get("dono"):
     AMB["dono"] = dbutils.notebook.entry_point.getDbutils().notebook().getContext().userName().get()
 SCH_SILVER, SCH_GOLD, SCH_SANDBOX = f"{PREFIXO}_silver", f"{PREFIXO}_gold", f"{PREFIXO}_sandbox"
-if AMB.get("schema_bronze"):
-    BRONZE_FQN = AMB["schema_bronze"]                      # catalogo.schema existente (Lakeflow Connect)
+if MODO == "cliente" and AMB.get("schema_bronze"):
+    BRONZE_FQN = AMB["schema_bronze"]                      # demo jamais escreve na origem do cliente
     SCH_BRONZE = BRONZE_FQN.split(".")[-1]
     CAT_BRONZE = BRONZE_FQN.split(".")[0]
 else:
@@ -64,7 +75,18 @@ else:
 C = f"{CATALOG}.{SCH_CTRL}"
 
 ENT = CFG.get("entrada", {})
-VOLUME_ENTRADA = (ENT.get("volume") or VOLUME).rstrip("/")   # pode ser um volume do cliente
+VOLUME_ENTRADA = AMBIENTE_ISOLADO["entrada"]
+from databricks.sdk import WorkspaceClient
+CLIENTE_ISOLAMENTO = WorkspaceClient()
+RELATORIO_ENTRADA = iso.conferir_sdk(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO)
+if iso.ler_json_local(f"{VOLUME}/{iso.MARCADOR}") is None:
+    _existentes = spark.sql(f"SELECT table_schema, count(*) AS objetos FROM {CATALOG}.information_schema.tables "
+                           f"WHERE table_schema IN ('{PREFIXO}_bronze', '{PREFIXO}_silver', '{PREFIXO}_gold', '{PREFIXO}_sandbox') "
+                           "GROUP BY table_schema").collect()
+    if _existentes:
+        raise ValueError("Destino legado com objetos sem vínculo de origem: preserve-o e escolha um catálogo limpo em Entrada de dados.")
+if not APENAS_PREPARAR and RELATORIO_ENTRADA["bloqueios"]:
+    raise ValueError(" ".join(RELATORIO_ENTRADA["bloqueios"]))
 DIR_INVENT  = f"{VOLUME_ENTRADA}/{ENT.get('pasta_inventario', 'inventario')}"
 DIR_SCRIPTS = f"{VOLUME_ENTRADA}/{ENT.get('pasta_scripts', 'scripts')}"
 DIR_APPS    = f"{VOLUME_ENTRADA}/{ENT.get('pasta_apps', 'apps')}"
@@ -72,10 +94,21 @@ DIR_QVD     = f"{VOLUME_ENTRADA}/{ENT.get('pasta_qvd', 'qvd')}"
 DIR_SAIDA   = f"{VOLUME}/saida"                             # bundle e documentos gerados
 
 LLM_ENDPOINT = IA["endpoint"]
-PIPELINE_NAME = f"{PUB['nome_bundle']}_{PREFIXO}_demo"
+ESCOPO_AMBIENTE = f"{CATALOG}_{PREFIXO}_{MODO}"
+PIPELINE_NAME = f"{PUB['nome_bundle']}_{ESCOPO_AMBIENTE}"
+DIR_TRABALHO = f"{WS_DIR}/execucoes/{ESCOPO_AMBIENTE}"
 TAGS = {"Owner": AMB["dono"], "onda": ONDA, "gerado_por": "acelerador_qlik", **AMB.get("tags", {})}
 EXECUCAO_ID = _widget("execucao_id", None) or f"interativo-{uuid.uuid4().hex[:8]}"
-DIR_PIPELINE_SQL = f"{WS_DIR}/pipeline_gerado"
+DIR_PIPELINE_SQL = f"{DIR_TRABALHO}/pipeline_gerado"
+# Mesmo rodando uma task isolada pelo Jobs, é preciso conferir a entrada.
+if not APENAS_PREPARAR:
+    _conferencia_run = iso.ler_json_local(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json")
+    _conferencia_valida = (_conferencia_run and _conferencia_run.get("ambiente") == iso.vinculo(AMBIENTE_ISOLADO)
+                          and _conferencia_run.get("conferencia_id") == CONFERENCIA_ENTRADA)
+    if not _conferencia_valida:
+        if not CONFERENCIA_ENTRADA:
+            print(json.dumps(RELATORIO_ENTRADA, ensure_ascii=False, indent=2))
+        iso.exigir_confirmacao(RELATORIO_ENTRADA, CONFERENCIA_ENTRADA, bool(CONFERENCIA_ENTRADA))
 
 def tags_sql(kind, name):
     pares = ", ".join(f"'{k}' = '{v}'" for k, v in TAGS.items())

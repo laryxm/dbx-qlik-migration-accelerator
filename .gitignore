@@ -18,3 +18,4 @@ venv/
 src/bundle_gerado/
 src/docs_gerados/
 src/pipeline_gerado/
+src/execucoes/

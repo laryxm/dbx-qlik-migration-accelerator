@@ -1,4 +1,7 @@
-fastapi>=0.115.0
+# Versão validada em Python 3.11/3.12; evitar upgrade implícito no deploy.
+fastapi==0.165.0
+# A API 1.46 muda get_logger e quebra a telemetria nativa desta versão do FastAPI.
+opentelemetry-api==1.45.2
 uvicorn[standard]>=0.30.0
 databricks-sdk>=0.40.0
 python-multipart>=0.0.9

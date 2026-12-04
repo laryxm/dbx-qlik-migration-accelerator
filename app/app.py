@@ -15,6 +15,9 @@ import zipfile
 from datetime import datetime, timezone
 
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import NotFound
+from threading import RLock
+import isolamento as iso
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -45,6 +48,8 @@ CATALOGO = os.environ.get("CATALOGO") or _PJ.get("catalogo") or "main"
 PREFIXO = os.environ.get("PREFIXO_SCHEMA") or _PJ.get("prefixo_schema") or "qlik_acel"
 C = f"{CATALOGO}.{PREFIXO}_ctrl"
 VOL = f"/Volumes/{CATALOGO}/{PREFIXO}_ctrl/arquivos"
+CATALOGO_INSTALACAO, CONTROLE_CONFIG, VOL_CONFIG = CATALOGO, C, VOL
+TRAVA = RLock()
 app = FastAPI(title="Acelerador Qlik para Databricks")
 
 
@@ -123,8 +128,10 @@ def paralelo(consultas: dict) -> dict:
 def ler_arquivo(caminho: str) -> bytes | None:
     try:
         return w.files.download(caminho).contents.read()
-    except Exception:
+    except NotFound:
         return None
+    except Exception as erro:
+        raise HTTPException(503, f"Não foi possível ler {caminho}: {erro}") from erro
 
 
 def gravar_arquivo(caminho: str, dados: bytes):
@@ -132,18 +139,80 @@ def gravar_arquivo(caminho: str, dados: bytes):
 
 
 def config_efetiva() -> dict:
-    bruto = ler_arquivo(f"{VOL}/config/efetiva.json")
-    return json.loads(bruto) if bruto else {}
+    bruto = ler_arquivo(f"{VOL_CONFIG}/config/efetiva.json")
+    return json.loads(bruto) if bruto else {"ambiente": {"modo": "cliente", "onda": "onda_1"}, "entrada": {}}
+
+
+def ambiente_ativo(cfg=None):
+    try:
+        return iso.resolver_ambiente(cfg if cfg is not None else config_efetiva(), CATALOGO_INSTALACAO, PREFIXO)
+    except ValueError as erro:
+        raise HTTPException(409, str(erro)) from erro
+
+
+def contexto_dados():
+    a = ambiente_ativo()
+    bruto = ler_arquivo(f"{a['volume']}/{iso.MARCADOR}")
+    marcador = json.loads(bruto) if bruto is not None else None
+    if not marcador or marcador.get("modo") != a["modo"] or marcador.get("catalogo") != a["catalogo"]:
+        raise HTTPException(409, "Destino sem vínculo de origem confirmado. Resultados legados foram preservados e não serão exibidos como dados deste modo. Configure e confira uma entrada isolada em Entrada de dados.")
+    return a["controle"], a["catalogo"], a["volume"]
 
 
 def dirs() -> dict:
-    """Pastas de entrada: vêm do grupo 'entrada' da configuração (volume do acelerador por padrão)."""
-    ent = config_efetiva().get("entrada", {})
-    base = (ent.get("volume") or VOL).rstrip("/")
-    return {k: f"{base}/{ent.get('pasta_' + k) or v}" for k, v in PASTAS_PADRAO.items()}
+    return ambiente_ativo()["pastas"]
+
+
+def conferir_entrada(cfg=None):
+    a = ambiente_ativo(cfg)
+    # Falha de autenticação/permissão NÃO significa catálogo ou pasta vazia.
+    try:
+        w.catalogs.get(a["catalogo"])
+    except Exception as erro:
+        raise HTTPException(409, f"Catálogo {a['catalogo']} não acessível: {erro}. Use Preparar destino, sem gerar dados, para o job conceder acesso; se necessário, peça ao administrador USE CATALOG para o service principal do app.") from erro
+    try:
+        arquivos = iso.listar_sdk(w.files, a["entrada"])
+    except Exception as erro:
+        raise HTTPException(503, f"Não foi possível conferir {a['entrada']}: {erro}. Prepare o destino ou confira READ VOLUME do app.") from erro
+    def marcador(caminho):
+        bruto = ler_arquivo(caminho)
+        try:
+            return json.loads(bruto) if bruto is not None else None
+        except (ValueError, TypeError) as erro:
+            raise HTTPException(409, f"Vínculo de ambiente inválido em {caminho}; não será sobrescrito.") from erro
+    rel = iso.conferir(a, sorted(arquivos, key=lambda x: x["caminho"]),
+                       marcador(f"{a['entrada']}/{iso.MARCADOR}"), marcador(f"{a['volume']}/{iso.MARCADOR}"))
+    schemas = sql(f"SELECT table_schema, count(*) AS objetos FROM {a['catalogo']}.information_schema.tables "
+                  "WHERE table_schema IN (:b, :s, :g, :t) GROUP BY table_schema",
+                  {"b": f"{PREFIXO}_bronze", "s": f"{PREFIXO}_silver", "g": f"{PREFIXO}_gold", "t": f"{PREFIXO}_sandbox"})
+    rel["schemas_existentes"] = schemas
+    if schemas and not marcador(f"{a['volume']}/{iso.MARCADOR}"):
+        rel["bloqueios"].append("Os schemas de destino já têm objetos sem vínculo de origem. Preserve o legado e escolha um catálogo exclusivo limpo; não vamos reutilizar tabelas possivelmente misturadas.")
+        rel["ok"] = False
+    # Configuração e objetos visíveis também fazem parte da conferência.
+    import hashlib
+    rel["manifesto_id"] = rel["conferencia_id"]
+    rel["conferencia_id"] = hashlib.sha256(json.dumps({"arquivos": rel["conferencia_id"], "config": cfg if cfg is not None else config_efetiva(),
+                                                     "schemas": sorted(schemas, key=lambda x: x["table_schema"])}, sort_keys=True).encode()).hexdigest()
+    return rel
+
+
+class ConferenciaEntrada(BaseModel):
+    configuracao: dict | None = None
+
+
+@app.post("/api/entrada/conferir")
+def conferir_destino(d: ConferenciaEntrada):
+    return conferir_entrada(d.configuracao)
+
+
+def exigir_ocioso():
+    if _ativas():
+        raise HTTPException(409, "Há uma execução ativa. Aguarde antes de alterar configuração ou arquivos.")
 
 
 def registrar_evento(request: Request, passo: str, mensagem: str, objeto=None, tipo_objeto=None, detalhe=None, nivel="info"):
+    C = CONTROLE_CONFIG  # diário administrativo permanece na âncora da instalação
     sql(f"""INSERT INTO {C}.evento VALUES (current_timestamp(), :exec, :onda, :passo, :nivel, :tipo, :obj, :msg, :det, :usr)""",
         {"exec": "app", "onda": None, "passo": passo, "nivel": nivel, "tipo": tipo_objeto, "obj": objeto, "msg": mensagem,
          "det": json.dumps(detalhe, ensure_ascii=False, default=str) if detalhe is not None else None, "usr": usuario(request)})
@@ -153,13 +222,21 @@ def registrar_evento(request: Request, passo: str, mensagem: str, objeto=None, t
 @app.get("/api/contexto")
 def contexto(request: Request):
     host = w.config.host.rstrip("/")
-    return {"catalogo": CATALOGO, "prefixo": PREFIXO, "schema_ctrl": C, "volume": VOL, "job_id": JOB_ID,
+    cfg = config_efetiva()
+    try:
+        a, erro = ambiente_ativo(cfg), None
+    except HTTPException as exc:
+        a, erro = {"catalogo": CATALOGO_INSTALACAO, "controle": CONTROLE_CONFIG, "volume": VOL_CONFIG, "pastas": {}}, exc.detail
+    return {"catalogo": a["catalogo"], "catalogo_instalacao": CATALOGO_INSTALACAO, "prefixo": PREFIXO,
+            "schema_ctrl": a["controle"], "volume": a["volume"], "job_id": JOB_ID,
             "job_url": f"{host}/jobs/{JOB_ID}", "host": host, "usuario": usuario(request), "endpoint": ENDPOINT,
-            "passos": PASSOS, "entrada": dirs(), "modo": (config_efetiva().get("ambiente") or {}).get("modo", "demo")}
+            "passos": PASSOS, "entrada": a["pastas"], "modo": cfg.get("ambiente", {}).get("modo", "cliente"),
+            "erro_isolamento": erro}
 
 
 @app.get("/api/visao")
 def visao():
+    C, CATALOGO, VOL = contexto_dados()
     consultas = {
         "estados": f"SELECT tipo, estado, count(*) AS n FROM {C}.unidade_status GROUP BY ALL ORDER BY tipo, n DESC",
         "revisao": f"SELECT status_revisao, count(*) AS n, round(avg(nota), 0) AS nota_media FROM {C}.conv_objeto GROUP BY ALL",
@@ -183,6 +260,8 @@ def visao():
 # --------------------------------------------------------------------------- pré-requisitos
 @app.get("/api/prereqs")
 def prereqs():
+    a = ambiente_ativo()
+    C, CATALOGO, VOL = a["controle"], a["catalogo"], a["volume"]
     checks = []
 
     def check(nome, func, como):
@@ -208,7 +287,7 @@ def prereqs():
           "Adicionar o endpoint de foundation model como recurso do app (Can query) e conferir se está READY.")
     check("Job do acelerador", lambda: f"{w.jobs.get(JOB_ID).settings.name} ({JOB_ID})",
           "Adicionar o job como recurso do app com permissão Can manage run.")
-    check("Configuração efetiva", lambda: "lida de config/efetiva.json" if ler_arquivo(f"{VOL}/config/efetiva.json") else (_ for _ in ()).throw(Exception("arquivo ainda não gerado")),
+    check("Configuração efetiva", lambda: "lida de config/efetiva.json" if ler_arquivo(f"{VOL_CONFIG}/config/efetiva.json") else (_ for _ in ()).throw(Exception("arquivo ainda não gerado")),
           "Executar o passo 01: ele grava a configuração efetiva no volume.")
     return checks
 
@@ -216,17 +295,24 @@ def prereqs():
 # --------------------------------------------------------------------------- configuração
 @app.get("/api/config")
 def get_config():
-    efetiva = ler_arquivo(f"{VOL}/config/efetiva.json")
-    sobrescrita = ler_arquivo(f"{VOL}/config/acelerador.json")
-    return {"efetiva": json.loads(efetiva) if efetiva else None, "sobrescrita": json.loads(sobrescrita) if sobrescrita else None}
+    efetiva = ler_arquivo(f"{VOL_CONFIG}/config/efetiva.json")
+    sobrescrita = ler_arquivo(f"{VOL_CONFIG}/config/acelerador.json")
+    return {"efetiva": json.loads(efetiva) if efetiva else config_efetiva(), "sobrescrita": json.loads(sobrescrita) if sobrescrita else None}
 
 
 @app.put("/api/config")
 async def put_config(request: Request):
     """Grava só o que mudou em relação à configuração efetiva (o resto continua no padrão do pacote)."""
     nova = await request.json()
+    with TRAVA:
+        return salvar_config(request, nova)
+
+
+def salvar_config(request, nova):
+    exigir_ocioso()
+    ambiente_ativo(nova)  # falha antes de salvar catálogos/pastas incompatíveis
     efetiva = config_efetiva()
-    bruto = ler_arquivo(f"{VOL}/config/acelerador.json")
+    bruto = ler_arquivo(f"{VOL_CONFIG}/config/acelerador.json")
     sobrescrita = json.loads(bruto) if bruto else {}
     mudancas = {}
     for grupo, valores in nova.items():
@@ -239,9 +325,9 @@ async def put_config(request: Request):
                 efetiva.setdefault(grupo, {})[chave] = valor
     if not mudancas:
         return {"ok": True, "mudancas": {}}
-    gravar_arquivo(f"{VOL}/config/acelerador.json", json.dumps(sobrescrita, ensure_ascii=False, indent=2).encode("utf-8"))
+    gravar_arquivo(f"{VOL_CONFIG}/config/acelerador.json", json.dumps(sobrescrita, ensure_ascii=False, indent=2).encode("utf-8"))
     # efetiva passa a refletir a mudança até a próxima execução do passo 01
-    gravar_arquivo(f"{VOL}/config/efetiva.json", json.dumps(efetiva, ensure_ascii=False, indent=2).encode("utf-8"))
+    gravar_arquivo(f"{VOL_CONFIG}/config/efetiva.json", json.dumps(efetiva, ensure_ascii=False, indent=2).encode("utf-8"))
     registrar_evento(request, "app_configuracao", f"configuração alterada: {', '.join(f'{g}.{k}' for g, v in mudancas.items() for k in v)}",
                      detalhe={"mudancas": mudancas})
     return {"ok": True, "mudancas": mudancas}
@@ -252,8 +338,10 @@ def _listar(d):
     try:
         return [{"nome": f.name, "bytes": f.file_size, "modificado": f.last_modified}
                 for f in w.files.list_directory_contents(d) if not f.is_directory]
-    except Exception:
+    except NotFound:
         return []
+    except Exception as erro:
+        raise HTTPException(503, f"Não foi possível listar {d}: {erro}") from erro
 
 
 @app.get("/api/coleta")
@@ -302,27 +390,55 @@ def _destino(nome: str) -> str | None:
 
 @app.post("/api/coleta/upload")
 async def upload(request: Request, arquivo: UploadFile):
-    DIRS = dirs()
     dados = await arquivo.read()
-    gravados, ignorados = [], []
-    if arquivo.filename.lower().endswith(".zip"):
-        with zipfile.ZipFile(io.BytesIO(dados)) as z:
-            for info in z.infolist():
-                if info.is_dir():
-                    continue
-                nome = os.path.basename(info.filename)
-                destino = _destino(nome)
-                if not destino or nome.startswith("."):
-                    ignorados.append(info.filename)
-                    continue
-                gravar_arquivo(f"{DIRS[destino]}/{nome}", z.read(info))
-                gravados.append(f"{destino}/{nome}")
+    with TRAVA:
+        return receber_upload(request, arquivo.filename, dados)
+
+
+def receber_upload(request, nome_arquivo, dados):
+    exigir_ocioso()
+    rel = conferir_entrada()
+    if rel["ambiente"]["modo"] != "cliente" or not rel["ok"]:
+        raise HTTPException(409, "Upload só é permitido em entrada cliente isolada. " + " ".join(rel["bloqueios"]))
+    DIRS = rel["ambiente"]["pastas"]
+    gravados, ignorados, pendentes = [], [], []
+    if nome_arquivo.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(dados)) as z:
+                if sum(i.file_size for i in z.infolist()) > 512 * 1024 * 1024:
+                    raise HTTPException(413, "ZIP expandido excede 512 MB. Envie QVDs grandes diretamente ao volume.")
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    nome = os.path.basename(info.filename)
+                    destino = _destino(nome)
+                    if not destino or nome.startswith("."):
+                        ignorados.append(info.filename)
+                        continue
+                    pendentes.append((destino, nome, z.read(info)))
+        except zipfile.BadZipFile as erro:
+            raise HTTPException(400, "Arquivo ZIP inválido.") from erro
     else:
-        destino = _destino(arquivo.filename)
+        nome = nome_arquivo
+        if nome != os.path.basename(nome) or "\\" in nome or nome.startswith("."):
+            raise HTTPException(400, "Nome de arquivo inválido.")
+        destino = _destino(nome)
         if not destino:
-            raise HTTPException(400, f"Tipo de arquivo não reconhecido: {arquivo.filename}")
-        gravar_arquivo(f"{DIRS[destino]}/{arquivo.filename}", dados)
-        gravados.append(f"{destino}/{arquivo.filename}")
+            raise HTTPException(400, f"Tipo de arquivo não reconhecido: {nome}")
+        pendentes.append((destino, nome, dados))
+    vistos = set()
+    existentes = {f"{k}/{f['nome']}" for k, pasta in DIRS.items() for f in _listar(pasta)}
+    for destino, nome, _ in pendentes:
+        chave = f"{destino}/{nome}"
+        if nome in iso.SINAIS_DEMO:
+            raise HTTPException(409, f"{nome} coincide com a amostra da demo. Separe e confira os arquivos reais antes de enviar.")
+        if chave in existentes or chave in vistos:
+            raise HTTPException(409, f"{chave} já existe ou está duplicado no ZIP. Nada foi sobrescrito; use uma pasta nova para a onda.")
+        vistos.add(chave)
+    for destino, nome, conteudo in pendentes:
+        w.files.create_directory(DIRS[destino])
+        w.files.upload(f"{DIRS[destino]}/{nome}", io.BytesIO(conteudo), overwrite=False)
+        gravados.append(f"{destino}/{nome}")
     registrar_evento(request, "app_coleta", f"{len(gravados)} arquivo(s) enviados", detalhe={"gravados": gravados, "ignorados": ignorados})
     return {"gravados": gravados, "ignorados": ignorados}
 
@@ -332,6 +448,8 @@ class Execucao(BaseModel):
     passos: list[str] | None = None
     onda: str | None = None
     modo: str | None = None
+    conferencia_id: str | None = None
+    confirmado: bool = False
 
 
 def _estado_tarefa(t):
@@ -379,15 +497,60 @@ def cancelar(request: Request, run_id: int):
 
 @app.post("/api/executar")
 def executar(request: Request, e: Execucao):
+    with TRAVA:
+        return executar_conferido(request, e)
+
+
+def executar_conferido(request, e):
     ativas = _ativas()
     if ativas:
         a = ativas[0]
         raise HTTPException(409, f"Já existe uma execução em andamento ({a['run_id']}). Acompanhe por aqui ou cancele antes de iniciar outra.")
-    passos = [p for p in (e.passos or PASSOS) if p in PASSOS]
-    params = {k: v for k, v in {"catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": e.onda, "modo": e.modo}.items() if v}
-    run = w.jobs.run_now(job_id=JOB_ID, job_parameters=params, only=passos if len(passos) < len(PASSOS) else None)
+    cfg = config_efetiva()
+    rel = conferir_entrada(cfg)
+    try:
+        iso.exigir_confirmacao(rel, e.conferencia_id, e.confirmado)
+    except ValueError as erro:
+        raise HTTPException(409, str(erro)) from erro
+    a = rel["ambiente"]
+    if e.modo and e.modo != a["modo"]:
+        raise HTTPException(409, "Troque o modo na Entrada de dados e refaça a conferência; não é possível trocar só na execução.")
+    passos = [p for p in (e.passos if e.passos is not None else PASSOS) if p in PASSOS]
+    if not passos:
+        raise HTTPException(400, "Selecione ao menos um passo válido.")
+    if a["modo"] == "cliente":
+        passos = [p for p in passos if p != "02_simular_ambiente_qlik"]
+    if not passos:
+        raise HTTPException(409, "Simulação não é permitida no ambiente do cliente.")
+    if "01_preparar_ambiente" not in passos and rel["marcador"] != iso.vinculo(a):
+        raise HTTPException(409, "Inclua o passo 01 para vincular a entrada conferida antes de processá-la.")
+    params = {"catalogo": CATALOGO_INSTALACAO, "prefixo_schema": PREFIXO,
+              "modo": a["modo"], "onda": e.onda or cfg.get("ambiente", {}).get("onda") or "onda_1",
+              "conferencia_entrada": rel["manifesto_id"], "apenas_preparar": "false",
+              "configuracao_execucao": json.dumps(cfg, ensure_ascii=False, sort_keys=True)}
+    run = w.jobs.run_now(job_id=JOB_ID, job_parameters=params, only=passos)
     registrar_evento(request, "app_execucao", f"execução disparada: {', '.join(passos)}", detalhe={"run_id": run.run_id, "parametros": params})
     return {"run_id": run.run_id, "url": f"{w.config.host.rstrip('/')}/jobs/{JOB_ID}/runs/{run.run_id}"}
+
+
+@app.post("/api/entrada/preparar")
+def preparar_destino(request: Request):
+    with TRAVA:
+        return preparar_conferido(request)
+
+
+def preparar_conferido(request):
+    exigir_ocioso()
+    cfg = config_efetiva()
+    a = ambiente_ativo(cfg)
+    # O app pode ainda não ter grants no novo catálogo. O job inspeciona o destino
+    # com sua identidade e concede os acessos; esta operação nunca autoriza gerar dados.
+    run = w.jobs.run_now(job_id=JOB_ID, only=["01_preparar_ambiente"],
+                         job_parameters={"catalogo": CATALOGO_INSTALACAO, "prefixo_schema": PREFIXO,
+                                         "modo": a["modo"], "onda": cfg.get("ambiente", {}).get("onda") or "onda_1",
+                                         "apenas_preparar": "true", "conferencia_entrada": "",
+                                         "configuracao_execucao": json.dumps(cfg, ensure_ascii=False, sort_keys=True)})
+    return {"run_id": run.run_id, "mensagem": "Preparação solicitada. Nenhuma amostra ou dado fictício será gerado."}
 
 
 @app.get("/api/execucoes")
@@ -408,6 +571,7 @@ def execucoes():
 # --------------------------------------------------------------------------- triagem e linhagem
 @app.get("/api/triagem")
 def triagem():
+    C, CATALOGO, VOL = contexto_dados()
     return paralelo({
         "inventario": (f"SELECT count(*) AS arquivos, round(sum(qt_gb), 1) AS gb, round(sum(qt_linhas) / 1e6, 0) AS milhoes_linhas, count(DISTINCT espaco) AS espacos FROM {C}.inv_qvd"),
         "por_decisao": (f"SELECT decisao, count(*) AS arquivos, round(sum(qt_gb), 2) AS gb, count(DISTINCT familia) AS tabelas_logicas FROM {C}.inv_triagem GROUP BY ALL ORDER BY arquivos DESC"),
@@ -423,6 +587,7 @@ def triagem():
 
 @app.get("/api/linhagem")
 def linhagem():
+    C, CATALOGO, VOL = contexto_dados()
     r = paralelo({
         "arestas": f"SELECT origem, tipo_origem, destino, tipo_destino FROM {C}.lin_aresta",
         "qvds": f"SELECT qvd, camada_destino, objeto_destino, script_produtor, profundidade FROM {C}.lin_qvd ORDER BY profundidade, qvd",
@@ -451,6 +616,7 @@ def linhagem():
 # --------------------------------------------------------------------------- conversão e revisão
 @app.get("/api/conversao")
 def conversao():
+    C, CATALOGO, VOL = contexto_dados()
     objetos = sql_seguro(f"""
         SELECT c.nome, c.script, c.camada, c.origem_qvd, c.status, c.nota, c.status_revisao, c.motivos, c.tentativas,
                c.contagem_qvd, c.contagem_obtida, u.estado AS estado_atual, a.decisao AS ultima_decisao, a.usuario AS decidido_por, a.ts AS decidido_em
@@ -465,6 +631,7 @@ def conversao():
 
 @app.get("/api/conversao/{nome}")
 def conversao_detalhe(nome: str):
+    C, CATALOGO, VOL = contexto_dados()
     o = sql(f"SELECT * FROM {C}.conv_objeto WHERE nome = :n", {"n": nome})
     if not o:
         raise HTTPException(404, "objeto não encontrado")
@@ -491,6 +658,7 @@ class Decisao(BaseModel):
 
 @app.post("/api/conversao/{nome}/decisao")
 def decidir(request: Request, nome: str, d: Decisao):
+    C, CATALOGO, VOL = contexto_dados()
     if d.decisao not in ("aprovar", "rejeitar"):
         raise HTTPException(400, "decisao deve ser aprovar ou rejeitar")
     if d.decisao == "rejeitar" and not (d.comentario or "").strip():
@@ -521,6 +689,7 @@ def decidir(request: Request, nome: str, d: Decisao):
 # --------------------------------------------------------------------------- paridade, segurança, diário
 @app.get("/api/paridade")
 def paridade():
+    C, CATALOGO, VOL = contexto_dados()
     return paralelo({
         "resultado": (f"SELECT objeto, nivel, teste, grupos, divergencias, esperado, obtido, status, detalhe, ts_execucao FROM {C}.par_resultado ORDER BY objeto, nivel"),
         "historico": (f"""SELECT ts_execucao, count(*) AS testes, sum(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS ok
@@ -530,6 +699,7 @@ def paridade():
 
 @app.get("/api/semantica")
 def semantica():
+    C, CATALOGO, VOL = contexto_dados()
     return paralelo({
         "medidas": (f"SELECT app, qId, titulo, metric_view, medida, status, observacao, teste FROM {C}.sem_medida ORDER BY app, qId"),
         "perfis": (f"SELECT * FROM {C}.gov_teste_perfil ORDER BY usuario_qlik"),
@@ -540,13 +710,19 @@ def semantica():
 
 @app.get("/api/eventos")
 def eventos(limite: int = 200, passo: str | None = None):
+    C, CATALOGO, VOL = contexto_dados()
     filtro = "WHERE passo = :p" if passo else ""
-    return sql_seguro(f"""SELECT ts, execucao_id, passo, nivel, tipo_objeto, objeto, mensagem, usuario FROM {C}.evento {filtro}
-                          ORDER BY ts DESC LIMIT {int(limite)}""", {"p": passo} if passo else None)
+    colunas = "ts, execucao_id, passo, nivel, tipo_objeto, objeto, mensagem, usuario"
+    base = f"SELECT {colunas} FROM {C}.evento {filtro}"
+    if C != CONTROLE_CONFIG:
+        extra = " AND passo = :p" if passo else ""
+        base += f" UNION ALL SELECT {colunas} FROM {CONTROLE_CONFIG}.evento WHERE passo LIKE 'app_%'{extra}"
+    return sql_seguro(f"SELECT * FROM ({base}) ORDER BY ts DESC LIMIT {min(max(int(limite), 1), 1000)}", {"p": passo} if passo else None)
 
 
 @app.get("/api/unidades")
 def unidades(tipo: str | None = None):
+    C, CATALOGO, VOL = contexto_dados()
     filtro = "WHERE tipo = :t" if tipo else ""
     return sql_seguro(f"SELECT tipo, unidade, estado, detalhe, ts_atualizado, atualizado_por FROM {C}.unidade_status {filtro} ORDER BY tipo, unidade",
                       {"t": tipo} if tipo else None)
@@ -573,6 +749,7 @@ def link(caminho: str) -> str:
 
 @app.get("/api/publicacao")
 def publicacao():
+    C, CATALOGO, VOL = contexto_dados()
     r = paralelo({
         "pipeline": f"SELECT pipeline_id, update_id, estado, objetos, ts FROM {C}.conv_pipeline",
         "tabelas": f"""SELECT table_schema, table_name, table_type, comment FROM {CATALOGO}.information_schema.tables
@@ -600,8 +777,9 @@ def publicacao():
 @app.get("/api/camadas")
 def camadas():
     """Mapa de onde cada camada da migração vive no Unity Catalog, com links para o Catalog Explorer."""
+    C, CATALOGO, VOL = contexto_dados()
     amb = config_efetiva().get("ambiente", {}) or {}
-    bronze = amb.get("schema_bronze") or f"{CATALOGO}.{PREFIXO}_bronze"
+    bronze = ambiente_ativo()["bronze"]
     cat_b, sch_b = bronze.split(".")
     schemas = {"bronze": (cat_b, sch_b), "silver": (CATALOGO, f"{PREFIXO}_silver"), "gold": (CATALOGO, f"{PREFIXO}_gold"),
                "controle": (CATALOGO, f"{PREFIXO}_ctrl"), "sandbox": (CATALOGO, f"{PREFIXO}_sandbox")}
@@ -622,7 +800,7 @@ def camadas():
     # entrada (raw): arquivos no volume
     d = dirs()
     ent = {k: len(_listar(v)) for k, v in d.items()}
-    vol = (config_efetiva().get("entrada", {}) or {}).get("volume") or VOL
+    vol = ambiente_ativo()["entrada"]
     partes = vol.strip("/").split("/")   # Volumes/cat/sch/vol/...
     out["entrada"] = {"volume": vol, "pastas": d, "arquivos": ent,
                       "url": link(f"/explore/data/volumes/{partes[1]}/{partes[2]}/{partes[3]}") if len(partes) >= 4 else None}
@@ -635,6 +813,7 @@ def camadas():
 
 @app.get("/api/download/bundle")
 def download_bundle():
+    C, CATALOGO, VOL = contexto_dados()
     nomes = [f for f in _listar(f"{VOL}/saida") if f["nome"].endswith("_bundle.zip")]
     if not nomes:
         raise HTTPException(404, "Bundle ainda não gerado. Execute o passo 06.")
@@ -645,6 +824,7 @@ def download_bundle():
 
 @app.get("/api/download/glossario")
 def download_glossario():
+    C, CATALOGO, VOL = contexto_dados()
     docs = [f for f in _listar(f"{VOL}/saida/docs") if f["nome"].endswith(".md")]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

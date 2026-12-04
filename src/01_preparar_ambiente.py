@@ -23,9 +23,13 @@
 # COMMAND ----------
 
 # DBTITLE 1,Schemas, volume, tabelas de controle e tags
+# Conferência ocorre ANTES de criar estrutura ou copiar qualquer arquivo.
+if not APENAS_PREPARAR:
+    print(json.dumps(RELATORIO_ENTRADA, ensure_ascii=False, indent=2))
+    iso.exigir_confirmacao(RELATORIO_ENTRADA, CONFERENCIA_ENTRADA, bool(CONFERENCIA_ENTRADA))
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {C}")   # o controle precisa existir antes de registrar o passo
 with CTRL.etapa("01_preparar_ambiente"):
-    schemas = [SCH_CTRL, SCH_SILVER, SCH_GOLD, SCH_SANDBOX] + ([] if AMB.get("schema_bronze") else [SCH_BRONZE])
+    schemas = [SCH_CTRL, SCH_SILVER, SCH_GOLD, SCH_SANDBOX] + ([] if MODO == "cliente" and AMB.get("schema_bronze") else [SCH_BRONZE])
     for sch in schemas:
         spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{sch}")
         spark.sql(tags_sql("SCHEMA", f"{CATALOG}.{sch}"))
@@ -43,7 +47,8 @@ with CTRL.etapa("01_preparar_ambiente"):
         spark.sql(tags_sql("TABLE", f"{C}.{t}"))
 
     # configuração efetiva: o app lê este arquivo para montar a tela de Configuração
-    with open(f"{VOLUME}/config/efetiva.json", "w", encoding="utf-8") as f:
+    # A âncora da instalação não muda quando o catálogo de dados muda.
+    with open(f"{VOLUME_CONFIG}/config/efetiva.json", "w", encoding="utf-8") as f:
         json.dump(CFG, f, ensure_ascii=False, indent=2)
     CTRL.evento("01_preparar_ambiente", "configuração em uso", detalhe=CFG)
     print(f"Schemas: {', '.join(schemas)} · volume {VOLUME}")
@@ -89,8 +94,15 @@ with CTRL.etapa("01_permissoes_app"):
 # COMMAND ----------
 
 # DBTITLE 1,Modo demonstração: copiar a amostra fictícia para o volume
-# No cliente, os arquivos chegam pelo app (tela Coleta) a partir do kit de extração.
+# Preparar estrutura não autoriza gerar dados, copiar amostra nem vincular arquivos legados.
 import os, shutil
+if APENAS_PREPARAR:
+    dbutils.notebook.exit("estrutura preparada; nenhum dado ou amostra foi gerado; confira a entrada no app")
+
+iso.gravar_vinculo_local(AMBIENTE_ISOLADO)
+os.makedirs(f"{VOLUME}/config/conferencias", exist_ok=True)
+with open(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json", "w", encoding="utf-8") as f:
+    json.dump({"ambiente": iso.vinculo(AMBIENTE_ISOLADO), "conferencia_id": CONFERENCIA_ENTRADA}, f)
 
 with CTRL.etapa("01_copiar_amostra"):
     if MODO != "demo":

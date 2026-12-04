@@ -16,11 +16,19 @@
 ambiente:
   catalogo: main                   # definido na instalação (parâmetro do job); não muda pela tela
   prefixo_schema: qlik_v2          # schemas: <prefixo>_ctrl, _bronze, _silver, _gold, _sandbox
-  modo: demo                       # demo = dados fictícios para conhecer o fluxo · cliente = arquivos reais do Qlik
+  modo: cliente                    # seguro por padrão; demo exige catálogo exclusivo e conferência explícita
   schema_bronze: null              # modo cliente: catalogo.schema onde o Lakeflow Connect grava as tabelas de origem
   onda: onda_1                     # lote de migração em andamento (ex.: onda_1_financeiro); vai para tags, eventos e custo
   dono: null                       # vazio = quem executa o job; recebe alertas de falha
   tags: {}                         # tags extras para schemas, volume e tabelas (ex.: centro_custo)
+
+# Catálogos de dados distintos por modo. null no cliente = catálogo da instalação.
+# Nenhum catálogo é criado automaticamente; use catálogos existentes e autorizados.
+isolamento:
+  catalogo_cliente: null
+  catalogo_demo: null
+  volume_cliente: null              # padrão: /Volumes/<cat_cliente>/<prefixo>_ctrl/arquivos/entrada/cliente
+  volume_demo: null                 # padrão: /Volumes/<cat_demo>/<prefixo>_ctrl/arquivos/entrada/demo
 
 entrada:
   volume: null                     # vazio = /Volumes/<catalogo>/<prefixo>_ctrl/arquivos (criado pelo acelerador)
