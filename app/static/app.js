@@ -88,7 +88,7 @@ const PAGINAS = [
   { id: "prereqs", t: "Pré-requisitos", s: "O ambiente está pronto para o acelerador?", f: pgPrereqs },
   { id: "dicionario", t: "Qlik → Databricks", s: "Dicionário de equivalências para quem vem do Qlik", f: pgDicionario },
   { g: "MIGRAR" },
-  { id: "entrada", n: 1, t: "Entrada de dados", s: "Modo, origens e onde estão os arquivos do Qlik (QVDs, scripts, medidas)", f: pgEntrada },
+  { id: "entrada", n: 1, t: "Entrada de dados", s: "Escolha o modo, selecione os catálogos e confira os recursos e arquivos", f: pgEntrada },
   { id: "executar", n: 2, t: "Executar", s: "Dispare o fluxo completo ou só alguns passos", f: pgExecutar },
   { id: "triagem", n: 3, t: "Triagem", s: "O que migrar, eleger, revisar, arquivar ou descartar", f: pgTriagem },
   { id: "linhagem", n: 4, t: "Linhagem", s: "Da métrica do app até a coluna de origem", f: pgLinhagem },
@@ -165,9 +165,9 @@ function pgComoUsar(el) {
           <div style="background:var(--fundo);border-radius:8px;padding:10px 12px;font-size:13px"><b style="color:var(--teal)">Você fornece</b><br>${entra}</div>
           <div style="background:var(--fundo);border-radius:8px;padding:10px 12px;font-size:13px"><b style="color:var(--teal)">Você recebe</b><br>${sai}</div></div>
         ${link ? `<div style="margin-top:10px"><a class="botao sec" href="${link[0]}">${link[1]}</a></div>` : ""}</div></div>`;
-  el.innerHTML = explica("EM UMA FRASE", `Você envia o que foi exportado do Qlik, o acelerador descobre o que precisa ser migrado, gera o código Databricks com IA, você aprova o que a IA não teve certeza, e no fim cada tabela e cada métrica é comparada com o número do Qlik. Quase tudo já vem configurado: no ambiente do cliente, o que precisa ser informado é <b>o modo</b>, <b>onde estão as tabelas de origem</b> e, se for o caso, <b>o volume onde já estão os arquivos</b>.`) +
+  el.innerHTML = explica("EM UMA FRASE", `Você envia o que foi exportado do Qlik, o acelerador descobre o que precisa ser migrado, gera o código Databricks com IA, você aprova o que a IA não teve certeza, e no fim cada tabela e cada métrica é comparada com o número do Qlik. Quase tudo já vem configurado: no ambiente de desenvolvimento, o que precisa ser informado é <b>o modo</b>, <b>onde estão as tabelas de origem</b> e, se for o caso, <b>o volume onde já estão os arquivos</b>.`) +
     passo(0, "Conferir os pré-requisitos (uma vez)", "Abra <a href=\"#prereqs\">Pré-requisitos</a>. Se algum item estiver vermelho, a tela mostra o comando para o administrador do workspace resolver.", "Nada.", "Confirmação de que warehouse, catálogo, volume, modelo de IA e job estão acessíveis.", ["#prereqs", "Abrir Pré-requisitos"]) +
-    passo(1, "Entrada de dados", `Numa tela só: escolha o <b>modo</b> (<i>Demonstração</i> ou <i>Ambiente do cliente</i>), diga onde estão as <b>tabelas de origem</b> no Lakehouse e <b>indique o volume</b> onde estão os QVDs, scripts e medidas, ou envie esses arquivos pelo próprio app. Dê um nome à <b>onda</b>. A tela confere o pacote e mostra o que falta. A demonstração exige um catálogo exclusivo, pasta isolada e confirmação da conferência antes de executar.`, "Modo, schema das origens, volume dos arquivos (ou o .zip), nome da onda. Arquivos: inventário (.csv), load scripts (.qvs), QVDs ou cabeçalhos (.qvd), medidas dos apps (.json) e tabelas exportadas (.csv).", "Configuração salva e checagem do pacote: o que está ok e o que falta.", ["#entrada", "Abrir Entrada de dados"]) +
+    passo(1, "Entrada de dados", `Numa tela só: escolha o <b>modo</b> (<i>Demonstração</i> ou <i>Ambiente de desenvolvimento</i>), diga onde estão as <b>tabelas de origem</b> no Lakehouse e <b>indique o volume</b> onde estão os QVDs, scripts e medidas, ou envie esses arquivos pelo próprio app. Dê um nome à <b>onda</b>. A tela confere o pacote e mostra o que falta. A demonstração exige um catálogo exclusivo, pasta isolada e confirmação da conferência antes de executar.`, "Modo, schema das origens, volume dos arquivos (ou o .zip), nome da onda. Arquivos: inventário (.csv), load scripts (.qvs), QVDs ou cabeçalhos (.qvd), medidas dos apps (.json) e tabelas exportadas (.csv).", "Configuração salva e checagem do pacote: o que está ok e o que falta.", ["#entrada", "Abrir Entrada de dados"]) +
     passo(2, "Executar o fluxo", "Clique em <b>Executar selecionados</b> com todos os passos marcados. Na amostra, leva cerca de 12 minutos. A tela atualiza sozinha.", "Nada além do que já foi enviado.", "Inventário triado, linhagem, código gerado, pipeline do que foi aprovado automaticamente, metric views e paridade.", ["#executar", "Abrir Executar"]) +
     passo(3, "Conferir a triagem", "Veja quantas tabelas lógicas entram no escopo e por quê. Se um limite não fizer sentido para o cliente (por exemplo, quantos dias sem atualizar é \"parado\"), ajuste em Ajustes avançados → Triagem e rode só o passo 03.", "Opcional: ajustes nos limites.", "Lista do que migrar, eleger, revisar, arquivar ou descartar.", ["#triagem", "Abrir Triagem"]) +
     passo(4, "Conferir a linhagem", "Cada medida do app é rastreada até a coluna da tabela de origem. É assim que se define o escopo mínimo: só entra o que sustenta as métricas em uso.", "Nada.", "Grafo, origens de cada métrica e alertas de semântica Qlik.", ["#linhagem", "Abrir Linhagem"]) +
@@ -176,7 +176,7 @@ function pgComoUsar(el) {
     passo(7, "Validar métricas, segurança e paridade", "Confira se as medidas viraram metric views, se cada perfil do Section Access vê o mesmo que via no Qlik, e se N1 a N4 estão verdes. Com tudo verde, o QVD correspondente pode ser desligado no Qlik.", "Nada.", "Semáforo por objeto e histórico da paridade.", ["#paridade", "Abrir Paridade"]) +
     cartao("Quais arquivos enviar e onde ficam", tabelaEntradas(CTX.entrada)) +
     cartao("Palavras que aparecem no app", `<table class="dic"><tbody>
-      <tr><td>Modo</td><td><b>Demonstração</b>: gera um ERP e QVDs fictícios e usa uma amostra pronta, para conhecer o fluxo sem dado do cliente. <b>Ambiente do cliente</b>: usa os arquivos enviados e as tabelas de origem do Lakehouse.</td></tr>
+      <tr><td>Modo</td><td><b>Demonstração</b>: gera um ERP e QVDs fictícios e usa uma amostra pronta, para conhecer o fluxo sem dado do cliente. <b>Ambiente de desenvolvimento</b>: usa os arquivos enviados e as tabelas de origem do Lakehouse.</td></tr>
       <tr><td>Onda</td><td>O lote da migração que está sendo feito agora, normalmente um app ou um domínio de negócio (ex.: <code>onda_1_custo_assistencial</code>). O nome vai como tag em tudo que o acelerador cria, para acompanhar andamento e custo por lote. Para começar o próximo lote, troque o nome e envie os scripts daquele lote. O inventário vale para o ambiente inteiro.</td></tr>
       <tr><td>Tabela lógica</td><td>Um conjunto de QVDs que são a mesma tabela fatiada por período (ex.: <code>BI_CONTAS_202401.qvd</code> a <code>BI_CONTAS_202412.qvd</code>). No Lakehouse, vira uma única tabela com coluna de período.</td></tr>
       <tr><td>Unidade de migração</td><td>Qualquer coisa cujo andamento é acompanhado: tabela lógica, QVD, script, objeto gerado, medida, perfil de acesso. Cada uma tem um estado em <a href="#unidades">Estado das unidades</a>.</td></tr>
@@ -308,89 +308,192 @@ const DESCR = {
 const GRUPOS = { ambiente: "Ambiente", ia: "Inteligência artificial", triagem: "Triagem do inventário", conversao: "Conversão", revisao: "Revisão humana", paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação" };
 
 async function pgEntrada(el) {
-  const { efetiva } = await api("/api/config");
-  const cfg = JSON.parse(JSON.stringify(efetiva));
-  cfg.ambiente ||= { modo: "cliente", onda: "onda_1" };
-  cfg.entrada ||= {};
-  cfg.isolamento ||= {};
+  const [c, catalogos] = await Promise.all([api("/api/config"), api("/api/catalogos")]);
+  const cfg = JSON.parse(JSON.stringify(c.efetiva));
+  cfg.ambiente ||= {}; cfg.entrada ||= {}; cfg.isolamento ||= {};
   const iso = cfg.isolamento;
-  if (!efetiva.isolamento) iso.entrada_legada ||= cfg.entrada.volume || CTX.volume;
-  iso.catalogo_cliente ||= CTX.catalogo_instalacao;
-  let modoAnterior = cfg.ambiente.modo || "cliente";
-  const padrao = () => {
-    const m = $("#ent-modo", el).value;
-    const cat = $(m === "demo" ? "#cat-demo" : "#cat-cliente", el).value.trim();
-    return cat ? `/Volumes/${cat}/${CTX.prefixo}_ctrl/arquivos/entrada/${m}` : "";
-  };
-  el.innerHTML = explica("DEMO E CLIENTE SÃO DESTINOS DIFERENTES", "Cada modo usa um catálogo próprio. A tela lista os arquivos e os objetos de destino antes de executar. Arquivos antigos nunca são apagados ou movidos automaticamente. Trocar só o nome da onda não isola os dados.") +
-    ((cfg.entrada.volume || iso.entrada_legada) ? explica("ENTRADA LEGADA PRESERVADA", `A configuração antiga aponta para <code>${esc(cfg.entrada.volume || iso.entrada_legada)}</code>. O conteúdo não foi alterado. Escolha uma pasta isolada abaixo e copie para ela apenas os arquivos da onda, depois da sua revisão.`, "laranja") : "") +
-    cartao("1a. Catálogos e modo", `<div class="duas">
-      <label class="campo"><div class="n">Catálogo dos dados do cliente</div><input id="cat-cliente" value="${esc(iso.catalogo_cliente)}" placeholder="catalogo_cliente"><div class="d">Catálogo existente e autorizado. Bronze do cliente não pode apontar para a demo.</div></label>
-      <label class="campo"><div class="n">Catálogo exclusivo da demonstração</div><input id="cat-demo" value="${esc(iso.catalogo_demo || "")}" placeholder="catalogo_demo"><div class="d">Precisa ser diferente do catálogo do cliente. Vazio = demonstração indisponível.</div></label></div>
-      <label class="campo"><div class="n">Modo desta execução</div><select id="ent-modo"><option value="cliente" ${modoAnterior === "cliente" ? "selected" : ""}>Ambiente do cliente — sem geração fictícia</option><option value="demo" ${modoAnterior === "demo" ? "selected" : ""}>Demonstração — somente no catálogo exclusivo</option></select></label>
-      <div id="origens-cliente"><label class="campo"><div class="n">Origens no Lakehouse (opcional para planejamento)</div><input id="ent-bronze" value="${esc(cfg.ambiente.schema_bronze || "")}" placeholder="catalogo.schema"><div class="d">Sem ingestão disponível, use apenas os passos de planejamento. Nenhuma origem real será simulada.</div></label></div>
-      <p class="d">Configuração administrativa em <code>${esc(CTX.catalogo_instalacao)}.${esc(CTX.prefixo)}_ctrl</code>. Resultados, sandbox e arquivos usam o catálogo do modo escolhido.</p>`) +
-    cartao("1b. Pasta e onda", `<label class="campo"><div class="n">Pasta de entrada do modo escolhido</div><div class="acoes"><input id="ent-pasta" value="${esc(iso[`volume_${modoAnterior}`] || "")}" placeholder="/Volumes/catalogo/schema/volume/pasta"><button id="ent-padrao" class="sec" type="button">Usar pasta isolada padrão</button></div><div class="d">O catálogo da pasta precisa ser o do modo. Demo e cliente não podem compartilhar pasta, nem usar uma dentro da outra.</div></label>
-      <div class="duas"><label class="campo"><div class="n">Onda</div><input id="ent-onda" value="${esc(cfg.ambiente.onda || "onda_1")}"></label><label class="campo"><div class="n">Responsável técnico</div><input id="ent-dono" value="${esc(cfg.ambiente.dono || "")}" placeholder="vazio = quem executa"></label></div>
-      <div class="acoes"><button id="ent-conferir">Salvar e conferir destino e arquivos</button><button id="ent-preparar" class="sec">Preparar destino, sem gerar dados</button></div><div id="ent-retorno" aria-live="polite"></div>`) +
-    `<div id="ent-conferencia"></div><div id="ent-upload"></div>`;
+  const legado = iso.entrada_legada || cfg.entrada.volume;
+  let revisao = 0, sequenciaPrevia = 0, previa = null;
+  const listaCatalogos = `<datalist id="catalogos-disponiveis">${catalogos.catalogos.map(n=>`<option value="${esc(n)}"></option>`).join("")}</datalist>`;
+  const sugerido = catalogos.catalogos.includes(catalogos.sugerido) ? catalogos.sugerido : "";
+  const modoSalvo = iso.versao_interface === 2 ? cfg.ambiente.modo : "";
+  el.innerHTML = listaCatalogos + cartao("1. Escolha o modo de uso", `<div class="modos-entrada">
+    <label class="modo-entrada"><input type="radio" name="modo-entrada" value="demo" ${modoSalvo === "demo" ? "checked" : ""}><span><b>Demonstração</b><small>Usa uma amostra fictícia. Entradas e resultados ficam em um único catálogo, com schemas próprios da demo.</small></span></label>
+    <label class="modo-entrada"><input type="radio" name="modo-entrada" value="cliente" ${modoSalvo === "cliente" ? "checked" : ""}><span><b>Ambiente de desenvolvimento</b><small>Usa suas exportações do Qlik e suas origens de dados. Nenhum dado fictício é gerado.</small></span></label>
+    </div>`) + `<div id="entrada-destinos" hidden>` +
+    cartao("2. Selecione onde trabalhar", `<div id="campos-demo"><label class="campo"><div class="n">Catálogo da demonstração</div><input type="text" id="catalogo-demo" list="catalogos-disponiveis" value="${esc(iso.catalogo_demo || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label></div>
+      <div id="campos-dev" class="duas"><label class="campo"><div class="n">Catálogo de entrada</div><input type="text" id="catalogo-entrada" list="catalogos-disponiveis" value="${esc(iso.catalogo_entrada || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Onde ficam os arquivos exportados e, se já existirem, as tabelas de origem.</div></label>
+      <label class="campo"><div class="n">Catálogo de saída</div><input type="text" id="catalogo-saida" list="catalogos-disponiveis" value="${esc(iso.catalogo_saida || iso.catalogo_cliente || sugerido)}" placeholder="Selecione ou informe um catálogo existente"><div class="d">Onde o acelerador cria as transformações, tabelas e métricas. Pode ser o mesmo catálogo de entrada.</div></label></div>
+      <div id="entrada-resumo" aria-live="polite"></div>
+      <details id="entrada-avancada"><summary>Origens existentes e opções avançadas</summary><div class="opcoes-entrada">
+        <div id="opcoes-dev"><label class="campo"><div class="n">Schema das tabelas de origem (opcional)</div><select id="schema-origem"><option value="">Ainda não informado — começar pelo planejamento</option></select><div class="d">Selecione o schema já ingerido no catálogo de entrada. O acelerador não simula origens de desenvolvimento.</div></label>
+        <label class="check"><input type="checkbox" id="usar-volume-existente"><span>Usar arquivos que já estão em outro volume do catálogo de entrada</span></label>
+        <div id="volume-existente" hidden><div class="duas"><label class="campo"><div class="n">Schema do volume</div><select id="schema-volume"><option value="">Selecione o schema</option></select></label><label class="campo"><div class="n">Volume existente</div><select id="volume-origem"><option value="">Selecione o volume</option></select></label></div><label class="campo"><div class="n">Subpasta, se houver (opcional)</div><input type="text" id="subpasta-origem" placeholder="Ex.: onda_1"><div class="d">O conteúdo existente será conferido antes de executar; não será movido nem apagado.</div></label></div></div>
+        <div class="duas"><label class="campo"><div class="n">Onda de migração</div><input type="text" id="onda-entrada" value="${esc(cfg.ambiente.onda || "onda_1")}"></label><label class="campo"><div class="n">Responsável técnico (opcional)</div><input type="text" id="dono-entrada" value="${esc(cfg.ambiente.dono || "")}"></label></div>
+      </div></details>
+      ${legado ? explica("ARQUIVOS ANTERIORES PRESERVADOS", `<code>${esc(legado)}</code>. A nova seleção não move nem exclui esses arquivos.`, "laranja") : ""}
+      <div class="acoes"><button class="sec" id="preparar-entrada">Preparar estrutura</button><button id="conferir-entrada">Salvar e conferir arquivos</button></div><p class="d">Preparar estrutura cria somente os schemas e volumes apresentados. Não gera dados nem executa a migração.</p><div id="retorno-entrada" aria-live="polite"></div>`) +
+    `<div id="conferencia-entrada"></div><div id="upload-entrada"></div><div id="limpeza-demo"></div></div>`;
+  const modo = () => el.querySelector('input[name="modo-entrada"]:checked')?.value || "";
+  let schemasCarregando = false;
+  const origemSalva = cfg.ambiente.schema_bronze || "";
+  if(origemSalva)$("#schema-origem",el).innerHTML += `<option value="${esc(origemSalva)}" selected>${esc(origemSalva.split(".").at(-1))} (seleção salva)</option>`;
+  const volumeSalvo = iso.versao_interface === 2 ? iso.volume_cliente : null;
+  if(volumeSalvo){
+    const p=volumeSalvo.split("/"), raiz=p.slice(0,5).join("/");
+    $("#usar-volume-existente",el).checked=true;$("#volume-existente",el).hidden=false;
+    $("#schema-volume",el).innerHTML += `<option value="${esc(p[3])}" selected>${esc(p[3])} (seleção salva)</option>`;
+    $("#volume-origem",el).innerHTML += `<option value="${esc(raiz)}" selected>${esc(p[4])} (seleção salva)</option>`;
+    $("#subpasta-origem",el).value=p.slice(5).join("/");
+  }
   const invalidar = () => {
-    ENTRADA_CONFERIDA = null;
-    $("#ent-conferencia", el).innerHTML = explica("CONFERÊNCIA PENDENTE", "Salve e confira o destino. Depois revise catálogo, pastas, arquivos e objetos existentes e marque a confirmação.");
-    $("#ent-upload", el).innerHTML = "";
+    revisao++; ENTRADA_CONFERIDA = null;
+    $("#conferencia-entrada", el).innerHTML = ""; $("#upload-entrada", el).innerHTML = "";
+    const dialogo = $("#dialogo-limpeza-demo", el); if (dialogo?.open) dialogo.close();
+    $("#limpeza-demo", el).innerHTML = "";
   };
-  const atualizarModo = () => {
-    iso[`volume_${modoAnterior}`] = $("#ent-pasta", el).value.trim() || null;
-    modoAnterior = $("#ent-modo", el).value;
-    $("#ent-pasta", el).value = iso[`volume_${modoAnterior}`] || padrao();
-    $("#origens-cliente", el).hidden = modoAnterior !== "cliente";
-    invalidar();
-  };
-  if (!$("#ent-pasta", el).value) $("#ent-pasta", el).value = padrao();
-  $("#origens-cliente", el).hidden = modoAnterior !== "cliente";
-  $("#ent-modo", el).onchange = atualizarModo;
-  $("#ent-padrao", el).onclick = () => { $("#ent-pasta", el).value = padrao(); invalidar(); };
-  el.querySelectorAll("input").forEach(i => i.addEventListener("input", invalidar));
-  const salvar = async () => {
-    cfg.ambiente.modo = $("#ent-modo", el).value;
-    cfg.ambiente.onda = $("#ent-onda", el).value.trim() || "onda_1";
-    cfg.ambiente.dono = $("#ent-dono", el).value.trim() || null;
-    cfg.ambiente.schema_bronze = $("#ent-bronze", el).value.trim() || null;
-    iso.catalogo_cliente = $("#cat-cliente", el).value.trim();
-    iso.catalogo_demo = $("#cat-demo", el).value.trim() || null;
-    iso[`volume_${cfg.ambiente.modo}`] = $("#ent-pasta", el).value.trim() || null;
-    if (cfg.entrada.volume) iso.entrada_legada ||= cfg.entrada.volume;
-    cfg.entrada.volume = null; // preserva a referência em isolamento.entrada_legada, sem reutilizar os arquivos
-    await api("/api/config", { method: "PUT", body: JSON.stringify(cfg) });
-    CTX = await api("/api/contexto");
-  };
-  $("#ent-conferir", el).onclick = async () => {
-    invalidar();
-    const botao = $("#ent-conferir", el); botao.disabled = true;
-    try {
-      await salvar();
-      const r = await api("/api/entrada/conferir", { method: "POST", body: "{}" });
-      const a = r.ambiente;
-      $("#ent-conferencia", el).innerHTML = cartao("1c. Conferência prática antes da execução", `
-        <table><tbody><tr><th>Modo</th><td><b>${esc(a.modo)}</b></td></tr><tr><th>Catálogo de dados</th><td><code>${esc(a.catalogo)}</code></td></tr><tr><th>Controle</th><td><code>${esc(a.controle)}</code></td></tr><tr><th>Bronze</th><td><code>${esc(a.bronze)}</code></td></tr><tr><th>Entrada</th><td><code>${esc(a.entrada)}</code></td></tr></tbody></table>
-        ${tabela(Object.entries(a.pastas).map(([tipo, pasta]) => ({ tipo, pasta })), [{t:"Tipo",k:"tipo"},{t:"Pasta efetiva",k:"pasta"}])}
-        <h4>${fmt(r.total)} arquivo(s) já encontrados</h4>${tabela(r.arquivos, [{t:"Arquivo relativo à entrada",k:"caminho"},{t:"Bytes",k:"bytes",num:1},{t:"Modificado",k:"modificado",f:dataHora}], {vazio:"Pasta vazia ou ainda não criada."})}
-        <h4>Objetos já existentes nos schemas de destino</h4>${tabela(r.schemas_existentes, [{t:"Schema",k:"table_schema"},{t:"Objetos",k:"objetos",num:1}], {vazio:"Nenhum objeto visível nos schemas de dados deste destino."})}
-        ${r.avisos.map(x => explica("ATENÇÃO", esc(x), "laranja")).join("")}
-        ${r.bloqueios.map(x => explica("EXECUÇÃO BLOQUEADA", esc(x), "laranja")).join("")}
-        ${r.ok ? `<label class="check"><input id="ent-confirmar" type="checkbox"><span>Conferi o modo, o catálogo, as pastas e todos os arquivos listados. Confirmo o uso deste destino${r.total ? " e o reaproveitamento destes arquivos" : ""}. Nenhum arquivo antigo deve ser apagado.</span></label><a class="botao sec" href="#executar">Seguir para executar</a>` : ""}`);
-      if (r.ok) $("#ent-confirmar", el).onchange = ev => { ENTRADA_CONFERIDA = ev.target.checked ? { conferencia_id: r.conferencia_id, confirmado: true } : null; };
-      if (r.ok && a.modo === "cliente") {
-        try { await pgColeta($("#ent-upload", el)); } catch (erro) { $("#ent-upload", el).innerHTML = explica("DESTINO AINDA NÃO PREPARADO", esc(erro.message) + " Use Preparar destino, sem gerar dados, aguarde a etapa 01 e confira novamente.", "laranja"); }
+  const montarConfig = () => {
+    if (!modo()) throw new Error("Escolha primeiro Demonstração ou Ambiente de desenvolvimento.");
+    const nova = JSON.parse(JSON.stringify(cfg));
+    nova.ambiente.modo = modo();
+    nova.ambiente.onda = $("#onda-entrada", el).value.trim() || "onda_1";
+    nova.ambiente.dono = $("#dono-entrada", el).value.trim() || null;
+    nova.isolamento.versao_interface = 2;
+    if (nova.entrada.volume) nova.isolamento.entrada_legada ||= nova.entrada.volume;
+    nova.entrada.volume = null;
+    if (modo() === "demo") {
+      nova.isolamento.catalogo_demo = $("#catalogo-demo", el).value;
+      nova.isolamento.volume_demo = null;
+      if (!nova.isolamento.catalogo_demo) throw new Error("Selecione o catálogo da demonstração.");
+    } else {
+      nova.isolamento.catalogo_entrada = $("#catalogo-entrada", el).value;
+      nova.isolamento.catalogo_saida = nova.isolamento.catalogo_cliente = $("#catalogo-saida", el).value;
+      if (!nova.isolamento.catalogo_entrada || !nova.isolamento.catalogo_saida) throw new Error("Selecione os catálogos de entrada e de saída.");
+      nova.ambiente.schema_bronze = $("#schema-origem", el).value || null;
+      nova.isolamento.volume_cliente = null;
+      if ($("#usar-volume-existente", el).checked) {
+        const volume = $("#volume-origem", el).value, subpasta = $("#subpasta-origem", el).value.trim().replace(/^\/+|\/+$/g, "");
+        if (!volume) throw new Error("Selecione o volume com os arquivos existentes.");
+        nova.isolamento.volume_cliente = volume + (subpasta ? "/" + subpasta : "");
       }
-    } catch (erro) { $("#ent-retorno", el).innerHTML = explica("NÃO FOI POSSÍVEL CONFERIR", esc(erro.message), "laranja"); }
-    finally { botao.disabled = false; }
+    }
+    return nova;
   };
-  $("#ent-preparar", el).onclick = async () => {
-    try { invalidar(); await salvar(); const r = await api("/api/entrada/preparar", { method:"POST", body:"{}" }); avisar(`Preparação ${r.run_id} iniciada. Aguarde terminar e confira novamente. Nenhum dado fictício será gerado.`); await vigiarExecucao(); }
-    catch (erro) { avisar(erro.message, true); }
+  const salvar = async () => {
+    if(schemasCarregando)throw new Error("Aguarde concluir a consulta dos schemas antes de salvar.");
+    const nova = montarConfig();
+    await api("/api/config", {method:"PUT", body:JSON.stringify(nova)});
+    Object.assign(cfg, nova); CTX = await api("/api/contexto");
   };
-  invalidar();
+  const desenharPrevia = async () => {
+    const numero = revisao, ticket = ++sequenciaPrevia;
+    try {
+      const r = await api("/api/entrada/previa", {method:"POST", body:JSON.stringify({configuracao:montarConfig()})});
+      if (numero !== revisao || ticket !== sequenciaPrevia || !el.isConnected) return;
+      previa = r;
+      $("#entrada-resumo", el).innerHTML = `<h4>O que será criado e para quê</h4><p>O acelerador organiza os arquivos automaticamente. Você não precisa montar ou digitar caminhos de pasta.</p>` +
+        tabela(r.recursos, [{t:"Schema ou volume",k:"nome",f:x=>`<code>${esc(x)}</code>`},{t:"Finalidade",k:"finalidade"},{t:"Situação",k:"estado"}]) +
+        `<p class="d">Arquivos de entrada: <code>${esc(r.ambiente.entrada)}</code><br>Resultados e pacotes: <code>${esc(r.ambiente.volume)}/saida</code></p>`;
+      if (modo() === "demo") pgLimpezaDemo($("#limpeza-demo", el), salvar);
+    } catch (erro) { if (numero === revisao) $("#entrada-resumo", el).innerHTML = explica("SELEÇÃO PENDENTE", esc(erro.message), "laranja"); }
+  };
+  const carregarSchemas = async () => {
+    const cat = $("#catalogo-entrada", el).value;
+    if (!cat) return;
+    const origemAnterior=$("#schema-origem",el).value, schemaVolumeAnterior=$("#schema-volume",el).value;
+    const volumeAnterior=$("#volume-origem",el).value;
+    if(volumeAnterior && volumeAnterior.split("/")[2]!==cat){
+      $("#usar-volume-existente",el).checked=false;$("#volume-existente",el).hidden=true;
+      $("#volume-origem",el).innerHTML='<option value="">Selecione o volume</option>';$("#subpasta-origem",el).value="";
+    }
+    schemasCarregando=true;
+    let r;
+    try{r=await api(`/api/catalogos/${encodeURIComponent(cat)}/schemas`);}finally{schemasCarregando=false;}
+    if (cat !== $("#catalogo-entrada", el).value) return;
+    const prefixoDemo=`${CTX.prefixo_instalacao || CTX.prefixo}_demo_`;
+    const schemas=r.schemas.filter(s=>!s.startsWith(prefixoDemo));
+    const schemaAtual = origemAnterior.startsWith(cat + ".") ? origemAnterior.split(".")[1] : "";
+    $("#schema-origem", el).innerHTML = '<option value="">Ainda não informado — começar pelo planejamento</option>' + schemas.map(s=>`<option value="${esc(cat + "." + s)}" ${s===schemaAtual?"selected":""}>${esc(s)}</option>`).join("");
+    if(schemaAtual&&!schemas.includes(schemaAtual))$("#schema-origem",el).innerHTML+=`<option value="${esc(origemAnterior)}" selected>${esc(schemaAtual)} (seleção salva; será conferida)</option>`;
+    const manterVolume=volumeAnterior&&volumeAnterior.split("/")[2]===cat;
+    $("#schema-volume", el).innerHTML = '<option value="">Selecione o schema</option>' + schemas.map(s=>`<option value="${esc(s)}" ${manterVolume&&s===schemaVolumeAnterior?"selected":""}>${esc(s)}</option>`).join("");
+    if(manterVolume&&schemaVolumeAnterior&&!schemas.includes(schemaVolumeAnterior))$("#schema-volume",el).innerHTML+=`<option value="${esc(schemaVolumeAnterior)}" selected>${esc(schemaVolumeAnterior)} (seleção salva)</option>`;
+    desenharPrevia();
+  };
+  const alterar = () => { invalidar(); previa = null; if (modo()) desenharPrevia(); };
+  el.querySelectorAll('input[name="modo-entrada"]').forEach(i => i.onchange = () => {
+    invalidar(); $("#entrada-destinos", el).hidden = false;
+    $("#campos-demo", el).hidden = modo() !== "demo"; $("#campos-dev", el).hidden = modo() === "demo";
+    $("#opcoes-dev", el).hidden = modo() === "demo";
+    el.querySelectorAll(".modo-entrada").forEach(x=>x.classList.toggle("selecionado", !!x.querySelector("input:checked")));
+    if (modo() === "cliente") carregarSchemas().catch(erro=>avisar(erro.message,true));
+    desenharPrevia();
+  });
+  for(const id of ["catalogo-demo","catalogo-entrada","catalogo-saida"])$("#"+id,el).addEventListener("input",()=>{invalidar();$("#entrada-resumo",el).textContent="Seleção alterada. Confirme o catálogo para atualizar a prévia.";});
+  for (const id of ["catalogo-demo","catalogo-entrada","catalogo-saida","schema-origem","schema-volume","volume-origem"]) $("#"+id,el).addEventListener("change",alterar);
+  for (const id of ["onda-entrada","dono-entrada","subpasta-origem"]) $("#"+id,el).addEventListener("input",alterar);
+  $("#catalogo-entrada",el).addEventListener("change",()=>carregarSchemas().catch(erro=>avisar(erro.message,true)));
+  $("#usar-volume-existente",el).onchange = ev => { $("#volume-existente",el).hidden = !ev.target.checked; alterar(); };
+  $("#schema-volume",el).addEventListener("change",async()=>{
+    try { const cat=$("#catalogo-entrada",el).value, s=$("#schema-volume",el).value; if(!s)return;
+      const r=await api(`/api/catalogos/${encodeURIComponent(cat)}/schemas/${encodeURIComponent(s)}/volumes`);
+      $("#volume-origem",el).innerHTML='<option value="">Selecione o volume</option>'+r.volumes.map(v=>`<option value="${esc(v)}">${esc(v.split("/").at(-1))}</option>`).join("");
+    } catch(erro){avisar(erro.message,true);}
+  });
+  $("#preparar-entrada",el).onclick=async()=>{
+    try { invalidar(); await salvar(); const r=await api("/api/entrada/preparar",{method:"POST",body:"{}"});
+      $("#retorno-entrada",el).innerHTML=explica("PREPARAÇÃO INICIADA",`Execução ${r.run_id}. Aguarde terminar e confira os arquivos. Nenhum dado será gerado.`); await vigiarExecucao();
+    } catch(erro){avisar(erro.message,true);}
+  };
+  $("#conferir-entrada",el).onclick=async()=>{
+    invalidar(); const numero=revisao, botao=$("#conferir-entrada",el); botao.disabled=true;
+    try {
+      await salvar(); const r=await api("/api/entrada/conferir",{method:"POST",body:"{}"});
+      if(numero!==revisao)return;
+      $("#conferencia-entrada",el).innerHTML=cartao("3. Confira antes de executar",`<p><b>${esc(r.ambiente.modo_rotulo)}</b> · ${fmt(r.total)} arquivo(s) encontrados.</p>`+
+        tabela(r.arquivos,[{t:"Arquivo",k:"caminho"},{t:"Bytes",k:"bytes",num:1},{t:"Modificado",k:"modificado",f:dataHora}],{vazio:"Nenhum arquivo na entrada. No desenvolvimento, prepare a estrutura e envie o pacote. Na demo, a amostra só será gerada quando você executar."})+
+        r.avisos.map(x=>explica("ATENÇÃO",esc(x),"laranja")).join("")+r.bloqueios.map(x=>explica("EXECUÇÃO BLOQUEADA",esc(x),"laranja")).join("")+
+        (r.ok?'<label class="check"><input type="checkbox" id="confirmar-entrada"><span>Conferi o modo, os destinos e a lista de arquivos. Confirmo esta entrada para a execução.</span></label><a class="botao" href="#executar">Continuar para execução</a>':""));
+      if(r.ok)$("#confirmar-entrada",el).onchange=ev=>{ENTRADA_CONFERIDA=ev.target.checked?{conferencia_id:r.conferencia_id,confirmado:true}:null;};
+      if(r.ok&&modo()==="cliente") await pgColeta($("#upload-entrada",el));
+      if(modo()==="demo")pgLimpezaDemo($("#limpeza-demo",el),salvar);
+    }catch(erro){$("#retorno-entrada",el).innerHTML=explica("NÃO FOI POSSÍVEL CONFERIR",esc(erro.message),"laranja");}
+    finally{botao.disabled=false;}
+  };
+  if(modoSalvo)el.querySelector(`input[name="modo-entrada"][value="${modoSalvo}"]`)?.dispatchEvent(new Event("change"));
+}
+
+function pgLimpezaDemo(el, salvar) {
+  el.innerHTML=cartao("Limpar demonstração",'<p>Remova os dados fictícios e os assets gerados desta demo. Antes de excluir, o app mostra a lista completa. O catálogo, o app, o job e o warehouse são preservados.</p><p class="d">A execução da exclusão ainda depende da liberação da operação manual; o job de migração nunca faz limpeza automática.</p><button class="sec" id="inventariar-demo">Ver o que será excluído</button><div id="plano-demo"></div>');
+  $("#inventariar-demo",el).onclick=async()=>{
+    const botao=$("#inventariar-demo",el);botao.disabled=true;
+    try{
+      await salvar();const p=await api("/api/demo/limpeza/planejar",{method:"POST",body:"{}"});
+      const lista=tabela(p.itens,[{t:"Tipo",k:"tipo"},{t:"Asset que será excluído",k:"nome",f:x=>`<code>${esc(x)}</code>`}]);
+      const manter=tabela(p.preservados,[{t:"Tipo",k:"tipo"},{t:"Preservado",k:"nome"},{t:"Motivo",k:"motivo"}]);
+      $("#plano-demo",el).innerHTML=`<h4>${fmt(p.itens.length)} asset(s) no inventário</h4>${lista}<h4>Não serão excluídos</h4>${manter}`+
+        p.avisos.map(x=>explica("INVENTÁRIO",esc(x))).join("")+p.bloqueios.map(x=>explica("LIMPEZA BLOQUEADA",esc(x),"laranja")).join("")+
+        (p.itens.length&&!p.bloqueios.length?'<button class="rosa" id="revisar-limpeza">Revisar exclusão da demonstração</button>':"");
+      if(!p.itens.length||p.bloqueios.length)return;
+      $("#revisar-limpeza",el).onclick=()=>{
+        let d=$("#dialogo-limpeza-demo",el);if(d)d.remove();
+        d=document.createElement("dialog");d.id="dialogo-limpeza-demo";d.className="dialogo-limpeza";d.setAttribute("aria-labelledby","titulo-limpeza-demo");
+        d.innerHTML=`<h2 id="titulo-limpeza-demo">Você tem certeza?</h2><p>Esta ação exclui os ${fmt(p.itens.length)} assets abaixo. Não há desfazer automático. Nenhum catálogo ou recurso compartilhado será removido.</p>${lista}<h3>Preservados</h3>${manter}<p>Digite exatamente:</p><p><code>${esc(p.confirmacao)}</code></p><label class="campo"><span class="n">Confirmação da exclusão</span><input type="text" id="frase-limpeza" autocomplete="off"></label><label class="check"><input type="checkbox" id="aceitar-limpeza"><span>Li todo o inventário e confirmo a exclusão destes assets da demonstração.</span></label><div class="acoes"><button class="sec" id="cancelar-limpeza">Cancelar</button><button class="rosa" id="confirmar-limpeza" disabled>Excluir os assets listados</button></div><p id="erro-limpeza" role="alert"></p>`;
+        el.append(d);d.showModal();$("#cancelar-limpeza",d).focus();
+        $("#cancelar-limpeza",d).onclick=()=>d.close();
+        const atualizar=()=>{$("#confirmar-limpeza",d).disabled=!p.execucao_habilitada||!$("#aceitar-limpeza",d).checked||$("#frase-limpeza",d).value!==p.confirmacao;};
+        if(!p.execucao_habilitada)$("#erro-limpeza",d).textContent="Execução da limpeza ainda não habilitada. É possível revisar o inventário, mas nenhum asset será excluído.";
+        $("#aceitar-limpeza",d).onchange=atualizar;$("#frase-limpeza",d).oninput=atualizar;
+        $("#confirmar-limpeza",d).onclick=async()=>{
+          const b=$("#confirmar-limpeza",d);b.disabled=true;
+          try{const r=await api("/api/demo/limpeza/executar",{method:"POST",body:JSON.stringify({plano_id:p.plano_id,confirmacao:$("#frase-limpeza",d).value,confirmado:$("#aceitar-limpeza",d).checked})});
+            ENTRADA_CONFERIDA=null;d.close();avisar(`Limpeza confirmada, execução ${r.run_id}. Acompanhe o resultado no job.`);await vigiarExecucao();
+          }catch(erro){$("#erro-limpeza",d).textContent=erro.message;b.disabled=false;}
+        };
+      };
+    }catch(erro){$("#plano-demo",el).innerHTML=explica("NÃO FOI POSSÍVEL INVENTARIAR",esc(erro.message),"laranja");}
+    finally{botao.disabled=false;}
+  };
 }
 
 async function pgConfig(el, _arg, parte = "avancado") {
@@ -423,12 +526,12 @@ async function pgConfig(el, _arg, parte = "avancado") {
                       paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação", entrada: "Nomes das pastas de entrada" };
   const avancado = (g) => Object.entries(cfg[g] || {}).filter(([k]) => !(g === "entrada" && k === "volume")).map(([k, v]) => campoAvancado(g, k, v)).join("");
 
-  const htmlEssencial = explica("O QUE PREENCHER AQUI", `Escolha o <b>modo</b>. No modo cliente, diga também <b>onde estão as tabelas de origem</b>. A <b>pasta de entrada</b> e a <b>onda</b> já vêm preenchidas: mude só se precisar. O resto (limites de triagem, nota mínima, tolerâncias da paridade) fica em <a href="#config">Ajustes avançados</a>.`) +
+  const htmlEssencial = explica("O QUE PREENCHER AQUI", `Escolha o <b>modo</b>. No desenvolvimento, diga também <b>onde estão as tabelas de origem</b>. A <b>pasta de entrada</b> e a <b>onda</b> já vêm preenchidas: mude só se precisar. O resto (limites de triagem, nota mínima, tolerâncias da paridade) fica em <a href="#config">Ajustes avançados</a>.`) +
     `<div class="cartao"><h3>1a. Modo e origens</h3>
       <div class="n" style="font-weight:700;color:var(--navy);margin-bottom:6px">1. Modo</div>
       <div class="duas" style="gap:12px;margin-bottom:18px">
         ${opcao("modo", "demo", amb.modo, "Demonstração", "Gera um ERP e QVDs fictícios e usa uma amostra pronta. Serve para conhecer o fluxo sem nenhum dado do cliente. O resto já vem preenchido.")}
-        ${opcao("modo", "cliente", amb.modo, "Ambiente do cliente", "Usa os arquivos exportados do Qlik do cliente e as tabelas de origem que já estão no Lakehouse. A simulação (passo 02) é pulada.")}
+        ${opcao("modo", "cliente", amb.modo, "Ambiente de desenvolvimento", "Usa os arquivos exportados do Qlik do cliente e as tabelas de origem que já estão no Lakehouse. A simulação (passo 02) é pulada.")}
       </div>
       <div id="bloco-cliente">
         <div class="n" style="font-weight:700;color:var(--navy);margin-bottom:6px">2. Onde estão as tabelas de origem (Oracle, SQL Server…)?</div>
@@ -453,7 +556,7 @@ async function pgConfig(el, _arg, parte = "avancado") {
       <p style="font-size:12.5px;color:var(--cinza-2);margin-bottom:0">Catálogo <code>${esc(CTX.catalogo)}</code> e schemas <code>${esc(CTX.prefixo)}_*</code> são definidos na instalação do acelerador (job e app).</p>
       <div class="acoes" style="margin-top:14px"><button id="salvar">Salvar entrada de dados</button><span style="color:var(--cinza-2);font-size:12.5px">Grava modo, origens, pasta de entrada, onda e responsável. Vale a partir da próxima execução.</span></div>
     </div>`;
-  const htmlAvancado = explica("AJUSTES AVANÇADOS", `Tudo aqui já vem com um padrão que funciona. Mude apenas se o ambiente do cliente pedir (ex.: outro limite de dias para considerar um QVD parado). O que você salva fica em <code>config/acelerador.json</code> no volume, vale a partir da próxima execução e entra no Diário.`) +
+  const htmlAvancado = explica("AJUSTES AVANÇADOS", `Tudo aqui já vem com um padrão que funciona. Mude apenas se o ambiente de desenvolvimento pedir (ex.: outro limite de dias para considerar um QVD parado). O que você salva fica em <code>config/acelerador.json</code> no volume, vale a partir da próxima execução e entra no Diário.`) +
     `<div class="cartao"><h3>Ajustes avançados <span class="sub">já vêm preenchidos; abra só se precisar</span></h3>
       ${Object.entries(AVANCADOS).filter(([g]) => cfg[g]).map(([g, t]) => `<details style="margin:8px 0"><summary>${t}</summary><div style="padding:12px 0 0">${avancado(g)}</div></details>`).join("")}
       <details style="margin:8px 0"><summary>Tags extras</summary><div style="padding:12px 0 0">${campoAvancado("ambiente", "tags", amb.tags || {})}</div></details>
@@ -525,7 +628,7 @@ async function pgColeta(el) {
   const demo = CTX.modo === "demo";
   if (demo) {
     el.innerHTML = `<div class="cartao"><h3>1c. Arquivos da demonstração</h3>
-      <p style="margin-top:0;line-height:1.55">No modo demonstração não é preciso enviar nada. O <b>passo 01</b> copia para as pastas abaixo uma amostra fictícia (scripts, medidas e inventário de uma cooperativa de saúde inventada), e o <b>passo 02</b> gera os QVDs e as tabelas exportadas a partir de um ERP sintético. É o mesmo tipo de arquivo que o cliente enviaria no modo Ambiente do cliente.</p>
+      <p style="margin-top:0;line-height:1.55">No modo demonstração não é preciso enviar nada. O <b>passo 01</b> copia para as pastas abaixo uma amostra fictícia (scripts, medidas e inventário de uma cooperativa de saúde inventada), e o <b>passo 02</b> gera os QVDs e as tabelas exportadas a partir de um ERP sintético. É o mesmo tipo de arquivo que o cliente enviaria no modo Ambiente de desenvolvimento.</p>
       <details><summary>Quais arquivos o cliente enviaria, para quê e como obter</summary><div style="margin-top:12px">${tabelaEntradas(c.pastas)}</div></details></div>
     ${cartao("O que já está nas pastas", c.validacoes.map((v) => `<div class="check"><span class="ic ${v.ok ? "ok" : "no"}">${v.ok ? "✓" : "!"}</span><div><b>${esc(v.item)}</b><div class="d">${esc(v.dica)}</div></div></div>`).join("") + (c.arquivos.scripts.length ? "" : `<p style="font-size:12.5px;color:var(--cinza-2)">Ainda vazio: execute o passo 01 (tela Executar) para copiar a amostra.</p>`))}
     <div class="duas">${cartao("Scripts", lista("scripts"))}${cartao("Apps: medidas e tabelas exportadas", lista("apps"))}${cartao("QVDs", lista("qvd"))}${cartao("Inventário", lista("inventario"))}</div>`;
@@ -590,7 +693,7 @@ async function pgExecutar(el) {
     explica("DICA", `Na primeira vez, rode tudo. Depois de aprovar ou rejeitar objetos na revisão, rode só <b>05 a 08</b> (rejeitados são reconvertidos com a sua orientação). Mudou a triagem? Rode <b>03</b>. Só uma execução roda por vez: enquanto ela estiver em andamento, o botão fica travado e o progresso aparece aqui e no topo de todas as telas.`) +
     cartao("Passos", `<div class="passos" id="passos"></div>
       <div class="acoes" style="margin-top:14px">
-        <div><b>Modo: ${esc(CTX.modo)}</b> · catálogo <code>${esc(CTX.catalogo)}</code><br><a href="#entrada">Trocar destino ou conferir arquivos na Entrada de dados</a></div>
+        <div><b>Modo: ${(CTX.modo === "demo" ? "Demonstração" : "Ambiente de desenvolvimento")}</b> · catálogo <code>${esc(CTX.catalogo)}</code><br><a href="#entrada">Trocar destino ou conferir arquivos na Entrada de dados</a></div>
         <div style="width:200px"><input type="text" id="onda" placeholder="onda salva em Entrada de dados" title="Lote da migração em andamento; vai como tag em tudo que for criado"></div>
         <button id="tudo" class="sec">Selecionar tudo</button><button id="pos" class="sec">Só 05 a 08</button><button id="ir">Executar selecionados</button>
         <span id="motivo-trava" style="font-size:12.5px;color:var(--cinza-2)"></span>

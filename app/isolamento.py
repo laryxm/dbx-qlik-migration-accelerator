@@ -35,43 +35,57 @@ def caminho_volume(valor):
     return "/".join(partes)
 
 
+def rotulo_modo(modo):
+    return "Demonstração" if modo == "demo" else "Ambiente de desenvolvimento"
+
+
 def resolver_ambiente(cfg, catalogo_instalacao, prefixo, modo=None):
-    """Catálogo da instalação guarda configuração; cada modo tem catálogo de dados próprio."""
+    """V2: modo primeiro; demo usa um catálogo; desenvolvimento separa entrada e saída.
+    O valor interno cliente é mantido para compatibilidade com instalações anteriores.
+    """
     identificador(catalogo_instalacao, "Catálogo da instalação")
     identificador(prefixo, "Prefixo")
     amb, iso, ent = cfg.get("ambiente", {}), cfg.get("isolamento", {}), cfg.get("entrada", {})
     escolhido = modo or amb.get("modo") or "cliente"
+    if escolhido == "desenvolvimento":
+        escolhido = "cliente"
     if escolhido not in ("demo", "cliente"):
-        raise ValueError("Modo deve ser demo ou cliente.")
-    cliente = iso.get("catalogo_cliente") or catalogo_instalacao
+        raise ValueError("Escolha Demonstração ou Ambiente de desenvolvimento.")
+    v2 = iso.get("versao_interface") == 2
+    desenvolvimento = iso.get("catalogo_saida") or iso.get("catalogo_cliente") or catalogo_instalacao
     demo = iso.get("catalogo_demo")
-    identificador(cliente, "Catálogo do cliente")
+    identificador(desenvolvimento, "Catálogo de saída")
     if demo:
         identificador(demo, "Catálogo da demonstração")
-        if demo.casefold() == cliente.casefold():
-            raise ValueError("Demo e cliente precisam de catálogos diferentes, não apenas schemas ou ondas diferentes.")
+        if not v2 and demo.casefold() == desenvolvimento.casefold():
+            raise ValueError("Demo e desenvolvimento precisam de catálogos diferentes nesta configuração legada.")
     if escolhido == "demo" and not demo:
-        raise ValueError("Escolha um catálogo exclusivo de demonstração em Entrada de dados. Nenhum dado fictício será gerado antes disso.")
-    catalogo = demo if escolhido == "demo" else cliente
-    controle = f"{catalogo}.{prefixo}_ctrl"
-    volume = f"/Volumes/{catalogo}/{prefixo}_ctrl/arquivos"
-    # Entrada legada permanece visível para diagnóstico; não é migrada nem apagada.
-    entrada = iso.get(f"volume_{escolhido}") or ent.get("volume") or f"{volume}/entrada/{escolhido}"
+        raise ValueError("Selecione o catálogo da demonstração em Entrada de dados; seus schemas serão exclusivos. Nenhum dado fictício será gerado antes disso.")
+    catalogo = demo if escolhido == "demo" else desenvolvimento
+    cat_entrada = catalogo if escolhido == "demo" or not v2 else (iso.get("catalogo_entrada") or catalogo)
+    identificador(cat_entrada, "Catálogo de entrada")
+    prefixo_dados = f"{prefixo}_{'demo' if escolhido == 'demo' else 'dev'}" if v2 else prefixo
+    controle = f"{catalogo}.{prefixo_dados}_ctrl"
+    volume = f"/Volumes/{catalogo}/{prefixo_dados}_ctrl/arquivos"
+    volume_entrada = f"/Volumes/{cat_entrada}/{prefixo_dados}_entrada/arquivos" if v2 else f"{volume}/entrada/{escolhido}"
+    entrada = iso.get(f"volume_{escolhido}") or (None if v2 else ent.get("volume")) or volume_entrada
     entrada = caminho_volume(entrada)
     if entrada == volume:
-        raise ValueError("Use uma subpasta isolada de entrada, não a raiz do volume administrativo. Os arquivos legados serão preservados.")
+        raise ValueError("Use o volume de entrada, não a raiz do volume administrativo. Os arquivos legados serão preservados.")
+    if escolhido == "demo" and v2 and entrada != volume_entrada:
+        raise ValueError("A demonstração usa somente seu próprio volume de entrada gerenciado.")
     outro = iso.get(f"volume_{'cliente' if escolhido == 'demo' else 'demo'}")
     if outro:
         outro = caminho_volume(outro)
         if entrada == outro or entrada.startswith(outro + "/") or outro.startswith(entrada + "/"):
-            raise ValueError("As pastas de demo e cliente não podem coincidir nem ficar uma dentro da outra.")
-    if entrada.split("/")[2].casefold() != catalogo.casefold():
-        raise ValueError(f"A entrada de {escolhido} deve estar no catálogo {catalogo}. Use uma pasta isolada desse catálogo; os arquivos antigos serão preservados.")
+            raise ValueError("As pastas de demo e desenvolvimento não podem se sobrepor.")
+    if entrada.split("/")[2].casefold() != cat_entrada.casefold():
+        raise ValueError(f"A entrada deve estar no catálogo {cat_entrada}; os arquivos antigos serão preservados.")
     pastas = {}
     for k, padrao in PASTAS.items():
         nome = ent.get("pasta_" + k) or padrao
         if not isinstance(nome, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", nome):
-            raise ValueError(f"Subpasta {k} inválida: informe apenas um nome, sem barras.")
+            raise ValueError(f"Subpasta {k} inválida: informe um nome sem barras.")
         pastas[k] = f"{entrada}/{nome}"
     if len(set(pastas.values())) != len(pastas):
         raise ValueError("Cada tipo de arquivo precisa de uma subpasta diferente.")
@@ -81,12 +95,35 @@ def resolver_ambiente(cfg, catalogo_instalacao, prefixo, modo=None):
             raise ValueError("Origem Bronze deve ser catalogo.schema.")
         for parte in bronze.split("."):
             identificador(parte, "Origem Bronze")
-        if demo and bronze.split(".")[0].casefold() == demo.casefold():
-            raise ValueError("As origens do cliente não podem apontar para o catálogo da demo.")
-    return {"modo": escolhido, "catalogo": catalogo, "prefixo": prefixo, "controle": controle,
-            "volume": volume, "entrada": entrada, "pastas": pastas,
-            "bronze": bronze or f"{catalogo}.{prefixo}_bronze",
-            "catalogo_demo": demo, "catalogo_cliente": cliente}
+        if v2 and bronze.split(".")[0].casefold() != cat_entrada.casefold():
+            raise ValueError("O schema de origem deve pertencer ao catálogo de entrada selecionado.")
+        if not v2 and demo and bronze.split(".")[0].casefold() == demo.casefold():
+            raise ValueError("As origens de desenvolvimento não podem apontar para o catálogo da demo legada.")
+    entrada_gerenciada = v2 and entrada == volume_entrada
+    if v2 and escolhido == "cliente":
+        if bronze and bronze.split(".")[1].casefold().startswith(f"{prefixo}_demo_".casefold()):
+            raise ValueError("O ambiente de desenvolvimento não pode usar schemas da demonstração como origem.")
+        if entrada.split("/")[3].casefold().startswith(f"{prefixo}_demo_".casefold()):
+            raise ValueError("O ambiente de desenvolvimento não pode usar o volume de entrada da demonstração.")
+    recursos = [{"tipo": "schema", "nome": f"{cat_entrada}.{prefixo_dados}_entrada", "finalidade": "Arquivos exportados do Qlik"}] if entrada_gerenciada else []
+    descricoes = {"bronze": "Origens sintéticas da demo" if escolhido == "demo" else "Bronze local quando não há origem externa",
+                  "silver": "Transformações intermediárias", "gold": "Tabelas finais e métricas",
+                  "sandbox": "Validação do código antes de publicar", "ctrl": "Controle, revisão e resultados da execução"}
+    for sufixo, descricao in descricoes.items():
+        if sufixo == "bronze" and bronze:
+            continue
+        recursos.append({"tipo": "schema", "nome": f"{catalogo}.{prefixo_dados}_{sufixo}", "finalidade": descricao})
+    if entrada_gerenciada:
+        recursos.append({"tipo": "volume", "nome": f"{cat_entrada}.{prefixo_dados}_entrada.arquivos", "finalidade": "Scripts, QVDs e medidas enviados; subpastas organizadas automaticamente"})
+    elif v2:
+        recursos.append({"tipo": "volume existente (preservado)", "nome": ".".join(entrada.split("/")[2:5]), "finalidade": "Origem existente: não será criada, movida ou excluída"})
+    recursos.append({"tipo": "volume", "nome": f"{controle}.arquivos", "finalidade": "Bundle, glossário e arquivos de controle; não é necessário digitar uma pasta"})
+    return {"modo": escolhido, "modo_rotulo": rotulo_modo(escolhido), "catalogo": catalogo,
+            "catalogo_entrada": cat_entrada, "prefixo": prefixo_dados, "prefixo_instalacao": prefixo,
+            "controle": controle, "volume": volume, "entrada": entrada, "pastas": pastas,
+            "entrada_gerenciada": entrada_gerenciada,
+            "bronze": bronze or f"{catalogo}.{prefixo_dados}_bronze",
+            "catalogo_demo": demo, "catalogo_cliente": desenvolvimento, "recursos": recursos, "interface_v2": v2}
 
 
 def vinculo(ambiente):

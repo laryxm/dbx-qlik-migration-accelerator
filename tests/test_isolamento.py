@@ -20,6 +20,10 @@ spec = importlib.util.spec_from_file_location("isolamento", ROOT / "src/isolamen
 iso = importlib.util.module_from_spec(spec)
 sys.modules["isolamento"] = iso
 spec.loader.exec_module(iso)
+spec_ciclo = importlib.util.spec_from_file_location("ciclo_vida", ROOT / "src/ciclo_vida.py")
+ciclo = importlib.util.module_from_spec(spec_ciclo)
+sys.modules["ciclo_vida"] = ciclo
+spec_ciclo.loader.exec_module(ciclo)
 
 
 def config(modo="cliente"):
@@ -132,6 +136,7 @@ class IsolamentoPuro(unittest.TestCase):
 
     def test_modulos_distribuidos_identicos(self):
         self.assertEqual((ROOT / "src/isolamento.py").read_bytes(), (ROOT / "app/isolamento.py").read_bytes())
+        self.assertEqual((ROOT / "src/ciclo_vida.py").read_bytes(), (ROOT / "app/ciclo_vida.py").read_bytes())
 
     def test_defaults_job_e_instalador_nao_forcam_demo(self):
         import yaml

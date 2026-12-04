@@ -27,6 +27,9 @@
 if not APENAS_PREPARAR:
     print(json.dumps(RELATORIO_ENTRADA, ensure_ascii=False, indent=2))
     iso.exigir_confirmacao(RELATORIO_ENTRADA, CONFERENCIA_ENTRADA, bool(CONFERENCIA_ENTRADA))
+if AMBIENTE_ISOLADO.get("interface_v2"):
+    import ciclo_vida
+    ciclo_vida.validar_destino_novo(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, CATALOGO_INSTALACAO, PREFIXO_INSTALACAO)
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {C}")   # o controle precisa existir antes de registrar o passo
 with CTRL.etapa("01_preparar_ambiente"):
     schemas = [SCH_CTRL, SCH_SILVER, SCH_GOLD, SCH_SANDBOX] + ([] if MODO == "cliente" and AMB.get("schema_bronze") else [SCH_BRONZE])
@@ -36,8 +39,22 @@ with CTRL.etapa("01_preparar_ambiente"):
 
     spark.sql(f"CREATE VOLUME IF NOT EXISTS {C}.arquivos")
     spark.sql(tags_sql("VOLUME", f"{C}.arquivos"))
-    for d in [DIR_INVENT, DIR_SCRIPTS, DIR_APPS, DIR_QVD, DIR_SAIDA, f"{VOLUME}/config"]:
+    if AMBIENTE_ISOLADO.get("entrada_gerenciada"):
+        cat_entrada = AMBIENTE_ISOLADO["catalogo_entrada"]
+        sch_entrada = f"{PREFIXO}_entrada"
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cat_entrada}.{sch_entrada}")
+        spark.sql(tags_sql("SCHEMA", f"{cat_entrada}.{sch_entrada}"))
+        spark.sql(f"CREATE VOLUME IF NOT EXISTS {cat_entrada}.{sch_entrada}.arquivos")
+        spark.sql(tags_sql("VOLUME", f"{cat_entrada}.{sch_entrada}.arquivos"))
+    pastas_saida = [DIR_SAIDA, f"{VOLUME}/config"]
+    if AMBIENTE_ISOLADO.get("entrada_gerenciada") or not AMBIENTE_ISOLADO.get("interface_v2"):
+        pastas_saida += [DIR_INVENT, DIR_SCRIPTS, DIR_APPS, DIR_QVD]
+    for d in pastas_saida:
         dbutils.fs.mkdirs(d)
+    if AMBIENTE_ISOLADO.get("interface_v2"):
+        import ciclo_vida
+        ciclo_vida.registrar(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, CATALOGO_INSTALACAO,
+                             PREFIXO_INSTALACAO, APP_NOME, DIR_TRABALHO)
 
     if MODO == "cliente" and not AMB.get("schema_bronze"):
         CTRL.evento("01_preparar_ambiente", "modo cliente sem schema das origens: o fluxo entrega triagem, linhagem e especificação de ingestão; "
@@ -75,6 +92,10 @@ with CTRL.etapa("01_permissoes_app"):
             comandos += [f"GRANT USE SCHEMA, SELECT ON SCHEMA {CATALOG}.{s_} TO `{sp}`" for s_ in (SCH_SILVER, SCH_GOLD, SCH_SANDBOX)]
             comandos += [f"GRANT USE CATALOG ON CATALOG {CAT_BRONZE} TO `{sp}`"] if CAT_BRONZE != CATALOG else []
             comandos += [f"GRANT USE SCHEMA, SELECT ON SCHEMA {BRONZE_FQN} TO `{sp}`"]
+            if AMBIENTE_ISOLADO.get("entrada_gerenciada"):
+                comandos += [f"GRANT USE CATALOG ON CATALOG {cat_entrada} TO `{sp}`",
+                             f"GRANT USE SCHEMA ON SCHEMA {cat_entrada}.{sch_entrada} TO `{sp}`",
+                             f"GRANT READ VOLUME, WRITE VOLUME ON VOLUME {cat_entrada}.{sch_entrada}.arquivos TO `{sp}`"]
             falhas = []
             for q in comandos:
                 try:
@@ -107,7 +128,7 @@ with open(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json", "w", encoding="utf
 with CTRL.etapa("01_copiar_amostra"):
     if MODO != "demo":
         CTRL.evento("01_copiar_amostra", "modo cliente: amostra não copiada, usar os arquivos enviados pelo app")
-        print("Modo cliente: nada a copiar.")
+        print("Ambiente de desenvolvimento: nenhum arquivo fictício é copiado.")
     else:
         origem = f"{WS_DIR}/qlik_amostra"
         copias = {f"{origem}/inventario_qvds.csv": f"{DIR_INVENT}/inventario_qvds.csv"}

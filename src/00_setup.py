@@ -50,16 +50,18 @@ CFG["ia"]["endpoint"] = _widget("modelo", CFG["ia"]["endpoint"])
 APP_NOME = _widget("app_nome", None)
 APENAS_PREPARAR = str(_widget("apenas_preparar", "false")).lower() == "true"
 CONFERENCIA_ENTRADA = _widget("conferencia_entrada", None)
-CATALOGO_INSTALACAO, VOLUME_CONFIG = CATALOG, VOLUME
+CATALOGO_INSTALACAO, VOLUME_CONFIG, PREFIXO_INSTALACAO = CATALOG, VOLUME, PREFIXO
 import isolamento as iso
 AMBIENTE_ISOLADO = iso.resolver_ambiente(CFG, CATALOGO_INSTALACAO, PREFIXO)
 CATALOG = AMBIENTE_ISOLADO["catalogo"]
+PREFIXO = AMBIENTE_ISOLADO["prefixo"]
+SCH_CTRL = f"{PREFIXO}_ctrl"
 VOLUME = AMBIENTE_ISOLADO["volume"]
 
 AMB, IA, TRI, CONV, REV, PAR, SEG, PUB = (CFG[k] for k in
     ("ambiente", "ia", "triagem", "conversao", "revisao", "paridade", "seguranca", "publicacao"))
 
-MODO, ONDA = AMB["modo"], AMB["onda"]
+MODO, ONDA = AMBIENTE_ISOLADO["modo"], AMB["onda"]
 if MODO not in ("demo", "cliente"):
     raise ValueError(f"modo deve ser 'demo' ou 'cliente', veio '{MODO}'")
 if not AMB.get("dono"):
@@ -97,7 +99,8 @@ LLM_ENDPOINT = IA["endpoint"]
 ESCOPO_AMBIENTE = f"{CATALOG}_{PREFIXO}_{MODO}"
 PIPELINE_NAME = f"{PUB['nome_bundle']}_{ESCOPO_AMBIENTE}"
 DIR_TRABALHO = f"{WS_DIR}/execucoes/{ESCOPO_AMBIENTE}"
-TAGS = {"Owner": AMB["dono"], "onda": ONDA, "gerado_por": "acelerador_qlik", **AMB.get("tags", {})}
+TAGS = {**AMB.get("tags", {}), "Owner": AMB["dono"], "onda": ONDA, "gerado_por": "acelerador_qlik",
+        "modo": MODO, "instalacao": APP_NOME or f"{CATALOGO_INSTALACAO}_{PREFIXO_INSTALACAO}"}
 EXECUCAO_ID = _widget("execucao_id", None) or f"interativo-{uuid.uuid4().hex[:8]}"
 DIR_PIPELINE_SQL = f"{DIR_TRABALHO}/pipeline_gerado"
 # Mesmo rodando uma task isolada pelo Jobs, é preciso conferir a entrada.
@@ -111,6 +114,9 @@ if not APENAS_PREPARAR:
         iso.exigir_confirmacao(RELATORIO_ENTRADA, CONFERENCIA_ENTRADA, bool(CONFERENCIA_ENTRADA))
 
 def tags_sql(kind, name):
+    if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo" and kind in ("TABLE", "VIEW", "FUNCTION"):
+        import ciclo_vida
+        ciclo_vida.anotar_objeto(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, "função" if kind == "FUNCTION" else "tabela/view", name)
     pares = ", ".join(f"'{k}' = '{v}'" for k, v in TAGS.items())
     return f"ALTER {kind} {name} SET TAGS ({pares})"
 

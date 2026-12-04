@@ -198,6 +198,9 @@ else:
         w.api_client.do("PUT", f"/api/2.0/pipelines/{pipeline_id}", body={**corpo, "id": pipeline_id})
     else:
         pipeline_id = w.api_client.do("POST", "/api/2.0/pipelines", body=corpo)["pipeline_id"]
+    if AMBIENTE_ISOLADO.get("interface_v2"):
+        import ciclo_vida
+        ciclo_vida.anotar_pipeline(w, AMBIENTE_ISOLADO, pipeline_id)
     update_id = w.pipelines.start_update(pipeline_id=pipeline_id, full_refresh=True).update_id
     print(f"Pipeline {pipeline_id} · update {update_id}")
     while True:
@@ -208,6 +211,10 @@ else:
     print(f"Estado final: {estado} · {w.config.host}/pipelines/{pipeline_id}")
     if estado == "COMPLETED":
         for o in publicar:
+            if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo":
+                import ciclo_vida
+                schema_objeto = SCH_GOLD if o["camada"] == "gold" else SCH_SILVER
+                ciclo_vida.anotar_objeto(w, AMBIENTE_ISOLADO, "tabela/view", f"{CATALOG}.{schema_objeto}.{o['nome']}")
             CTRL.estado("objeto", o["nome"], "publicado", {"pipeline_id": pipeline_id, "liberacao": decisao[o["nome"]][1]})
     else:
         erros = [e.message for e in w.pipelines.list_pipeline_events(pipeline_id=pipeline_id, max_results=50) if e.level and e.level.value == "ERROR"]

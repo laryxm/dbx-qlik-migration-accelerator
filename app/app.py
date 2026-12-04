@@ -18,6 +18,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
 from threading import RLock
 import isolamento as iso
+import ciclo_vida
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -184,7 +185,7 @@ def conferir_entrada(cfg=None):
                        marcador(f"{a['entrada']}/{iso.MARCADOR}"), marcador(f"{a['volume']}/{iso.MARCADOR}"))
     schemas = sql(f"SELECT table_schema, count(*) AS objetos FROM {a['catalogo']}.information_schema.tables "
                   "WHERE table_schema IN (:b, :s, :g, :t) GROUP BY table_schema",
-                  {"b": f"{PREFIXO}_bronze", "s": f"{PREFIXO}_silver", "g": f"{PREFIXO}_gold", "t": f"{PREFIXO}_sandbox"})
+                  {"b": f"{a['prefixo']}_bronze", "s": f"{a['prefixo']}_silver", "g": f"{a['prefixo']}_gold", "t": f"{a['prefixo']}_sandbox"})
     rel["schemas_existentes"] = schemas
     if schemas and not marcador(f"{a['volume']}/{iso.MARCADOR}"):
         rel["bloqueios"].append("Os schemas de destino já têm objetos sem vínculo de origem. Preserve o legado e escolha um catálogo exclusivo limpo; não vamos reutilizar tabelas possivelmente misturadas.")
@@ -211,6 +212,73 @@ def exigir_ocioso():
         raise HTTPException(409, "Há uma execução ativa. Aguarde antes de alterar configuração ou arquivos.")
 
 
+@app.get("/api/catalogos")
+def catalogos_disponiveis():
+    import re
+    nomes = sorted(c.name for c in w.catalogs.list() if c.name not in ("system", "hive_metastore")
+                   and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", c.name))
+    return {"catalogos": nomes, "sugerido": CATALOGO_INSTALACAO}
+
+
+@app.get("/api/catalogos/{catalogo}/schemas")
+def schemas_disponiveis(catalogo: str):
+    try:
+        iso.identificador(catalogo, "Catálogo")
+    except ValueError as erro:
+        raise HTTPException(400, str(erro)) from erro
+    return {"schemas": sorted(s.name for s in w.schemas.list(catalog_name=catalogo))}
+
+
+@app.get("/api/catalogos/{catalogo}/schemas/{schema}/volumes")
+def volumes_disponiveis(catalogo: str, schema: str):
+    try:
+        iso.identificador(catalogo, "Catálogo"); iso.identificador(schema, "Schema")
+    except ValueError as erro:
+        raise HTTPException(400, str(erro)) from erro
+    return {"volumes": sorted(f"/Volumes/{catalogo}/{schema}/{v.name}" for v in w.volumes.list(catalog_name=catalogo, schema_name=schema))}
+
+
+@app.post("/api/entrada/previa")
+def previa_entrada(d: ConferenciaEntrada):
+    a = ambiente_ativo(d.configuracao)
+    recursos = []
+    for r in a["recursos"]:
+        try:
+            if r["tipo"] == "schema":
+                w.schemas.get(full_name=r["nome"])
+            else:
+                w.volumes.read(name=r["nome"])
+            estado = "Já existe — será conferido antes do uso"
+        except NotFound:
+            estado = "Será criado ao preparar"
+        recursos.append({**r, "estado": estado})
+    return {"ambiente": a, "recursos": recursos}
+
+
+class ConfirmacaoLimpeza(BaseModel):
+    plano_run_id: int | None = None
+    plano_id: str
+    confirmacao: str
+    confirmado: bool = False
+
+
+@app.post("/api/demo/limpeza/planejar")
+def planejar_limpeza():
+    exigir_ocioso()
+    try:
+        plano = ciclo_vida.planejar(w, ambiente_ativo(), CATALOGO_INSTALACAO, PREFIXO)
+    except ValueError as erro:
+        raise HTTPException(409, str(erro)) from erro
+    return {**{k: v for k, v in plano.items() if k != "registro"}, "execucao_habilitada": False}
+
+
+@app.post("/api/demo/limpeza/executar")
+def executar_limpeza(request: Request, d: ConfirmacaoLimpeza):
+    # Bloqueio explícito: a migração nunca pode ser usada para disparar exclusões.
+    # A ativação da operação manual separada depende de autorização de publicação.
+    raise HTTPException(409, "A exclusão manual da demonstração ainda não foi habilitada nesta instalação. O job de migração não executará limpeza; nenhum asset foi excluído.")
+
+
 def registrar_evento(request: Request, passo: str, mensagem: str, objeto=None, tipo_objeto=None, detalhe=None, nivel="info"):
     C = CONTROLE_CONFIG  # diário administrativo permanece na âncora da instalação
     sql(f"""INSERT INTO {C}.evento VALUES (current_timestamp(), :exec, :onda, :passo, :nivel, :tipo, :obj, :msg, :det, :usr)""",
@@ -226,8 +294,8 @@ def contexto(request: Request):
     try:
         a, erro = ambiente_ativo(cfg), None
     except HTTPException as exc:
-        a, erro = {"catalogo": CATALOGO_INSTALACAO, "controle": CONTROLE_CONFIG, "volume": VOL_CONFIG, "pastas": {}}, exc.detail
-    return {"catalogo": a["catalogo"], "catalogo_instalacao": CATALOGO_INSTALACAO, "prefixo": PREFIXO,
+        a, erro = {"catalogo": CATALOGO_INSTALACAO, "prefixo": PREFIXO, "controle": CONTROLE_CONFIG, "volume": VOL_CONFIG, "pastas": {}}, exc.detail
+    return {"catalogo": a["catalogo"], "catalogo_instalacao": CATALOGO_INSTALACAO, "prefixo": a["prefixo"], "prefixo_instalacao": PREFIXO,
             "schema_ctrl": a["controle"], "volume": a["volume"], "job_id": JOB_ID,
             "job_url": f"{host}/jobs/{JOB_ID}", "host": host, "usuario": usuario(request), "endpoint": ENDPOINT,
             "passos": PASSOS, "entrada": a["pastas"], "modo": cfg.get("ambiente", {}).get("modo", "cliente"),
@@ -472,7 +540,7 @@ def _resumo_run(r):
             "estado": r.state.result_state.value if r.state and r.state.result_state else ciclo,
             "tarefas": tarefas, "total": len(selecionadas), "concluidas": len(concluidas),
             "atual": atual["passo"] if atual else None, "inicio_atual": atual["inicio"] if atual else None,
-            "url": f"{w.config.host.rstrip('/')}/jobs/{JOB_ID}/runs/{r.run_id}"}
+            "url": f"{w.config.host.rstrip('/')}/jobs/{getattr(r, 'job_id', None) or JOB_ID}/runs/{r.run_id}"}
 
 
 def _ativas():
@@ -750,6 +818,7 @@ def link(caminho: str) -> str:
 @app.get("/api/publicacao")
 def publicacao():
     C, CATALOGO, VOL = contexto_dados()
+    PREFIXO = ambiente_ativo()["prefixo"]
     r = paralelo({
         "pipeline": f"SELECT pipeline_id, update_id, estado, objetos, ts FROM {C}.conv_pipeline",
         "tabelas": f"""SELECT table_schema, table_name, table_type, comment FROM {CATALOGO}.information_schema.tables
@@ -778,6 +847,7 @@ def publicacao():
 def camadas():
     """Mapa de onde cada camada da migração vive no Unity Catalog, com links para o Catalog Explorer."""
     C, CATALOGO, VOL = contexto_dados()
+    PREFIXO = ambiente_ativo()["prefixo"]
     amb = config_efetiva().get("ambiente", {}) or {}
     bronze = ambiente_ativo()["bronze"]
     cat_b, sch_b = bronze.split(".")

@@ -131,6 +131,9 @@ def validar(obj, esperado, parametros, objetos_validos):
     sql = qc.resolver(obj["sql"], SCHEMAS_SANDBOX, parametros)
     try:
         spark.sql(f"CREATE OR REPLACE VIEW {CATALOG}.{SCH_SANDBOX}.{obj['nome']} AS {sql}")
+        if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo":
+            import ciclo_vida
+            ciclo_vida.anotar_objeto(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, "tabela/view", f"{CATALOG}.{SCH_SANDBOX}.{obj['nome']}")
     except Exception as e:
         return "nao_compila", [str(e).split("\n")[0][:600]], None
     cols = [f.name for f in spark.table(f"{CATALOG}.{SCH_SANDBOX}.{obj['nome']}").schema.fields]

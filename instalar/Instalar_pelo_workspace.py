@@ -85,7 +85,8 @@ spec = dict(
     description=f"Acelerador de migração Qlik para Databricks. Use pelo app {APP_NOME}.",
     parameters=[jobs.JobParameterDefinition(name=k, default=v) for k, v in {
         "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "onda_1", "modo": "",
-        "conferencia_entrada": "", "configuracao_execucao": "", "apenas_preparar": "false", "modelo": MODELO, "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
+        "conferencia_entrada": "", "configuracao_execucao": "", "apenas_preparar": "false", "modelo": MODELO,
+        "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
 existente = list(w.jobs.list(name=NOME_JOB))
 if existente:
     JOB_ID = existente[0].job_id

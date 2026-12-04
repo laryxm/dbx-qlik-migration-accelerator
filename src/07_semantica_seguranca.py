@@ -87,6 +87,9 @@ def criar_e_testar(saida):
         nome = f"{CATALOG}.{SCH_GOLD}.{mv['nome']}"
         try:
             spark.sql(f"CREATE OR REPLACE VIEW {nome} WITH METRICS LANGUAGE YAML AS $$\n{mv['yaml']}\n$$")
+            if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo":
+                import ciclo_vida
+                ciclo_vida.anotar_objeto(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, "tabela/view", nome)
         except Exception as e:
             falhas.append((mv["nome"], "nao_cria", str(e).split("\n")[0][:500]))
     for m in saida["mapa_medidas"]:
@@ -289,6 +292,9 @@ RETURN is_account_group_member('{SEG["grupo_admin"]}')
     OR EXISTS (SELECT 1 FROM {C}.gov_acesso_regional_efetivo e
                WHERE e.valor_liberado = p_regional AND is_account_group_member(e.grupo_idp))
 """)
+if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo":
+    import ciclo_vida
+    ciclo_vida.anotar_objeto(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, "função", f"{C}.rf_regional")
 display(spark.table(f"{C}.gov_acesso_regional_efetivo"))
 
 # COMMAND ----------

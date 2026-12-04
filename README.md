@@ -87,7 +87,7 @@ databricks bundle run acelerador_fluxo --only 01_preparar_ambiente --params modo
 
 Variáveis opcionais: `prefixo_schema` (padrão `qlik_acel`), `modelo` (padrão `databricks-claude-sonnet-5-5`) e `app_nome` (no bundle, padrão `qlik-${workspace.current_user.domain_friendly_name}`; informe explicitamente `qlik-acelerador` para atualizar uma instalação com esse nome). Os instaladores guiados pedem o nome antes de publicar.
 
-A instalação prepara somente a estrutura, sem copiar amostra nem gerar dados. Abra **Entrada de dados** e configure o isolamento antes da primeira execução. Para a demonstração, escolha um catálogo exclusivo, diferente do catálogo do cliente, e uma pasta vazia. O app lista os destinos, os arquivos encontrados e os objetos já existentes; a execução exige sua confirmação explícita.
+A instalação prepara somente a estrutura, sem copiar amostra nem gerar dados. Abra **Entrada de dados** e escolha primeiro **Demonstração** ou **Ambiente de desenvolvimento**. A demonstração usa um catálogo para entradas e saídas. Cada modo recebe schemas próprios (`<prefixo>_demo_*` e `<prefixo>_dev_*`), sem misturar arquivos ou resultados mesmo quando o catálogo selecionado é o mesmo.
 
 ## 4. Migrar o seu ambiente Qlik
 
@@ -110,14 +110,13 @@ Os QVDs de extração não precisam vir completos, porque os dados de origem che
 
 Na aba **1 · Entrada de dados**:
 
-1. **Catálogos:** informe um catálogo existente para o cliente e, se usar demo, outro catálogo exclusivo para ela. O app não cria catálogos automaticamente.
-2. **Modo:** escolha Ambiente do cliente. A etapa 02 fica desabilitada; o backend também a exclui e envia o modo explicitamente ao job.
-3. **Tabelas de origem:** informe o `catálogo.schema` onde a ingestão grava os dados. Ele não pode apontar para o catálogo de demo. Sem ingestão, execute apenas o planejamento.
-4. **Pasta de entrada:** use uma pasta do catálogo selecionado. O padrão é `/Volumes/<catalogo_do_modo>/<prefixo>_ctrl/arquivos/entrada/<modo>`. Demo e cliente não podem compartilhar nem sobrepor pastas. Os subdiretórios são `inventario`, `scripts`, `apps` e `qvd`.
-5. **Preparar destino, sem gerar dados:** cria estrutura e permissões, sem copiar amostra ou simular ERP. Aguarde concluir antes de enviar arquivos.
-6. **Onda:** dê um nome ao lote. Trocar a onda não muda o catálogo nem separa arquivos existentes; use uma nova pasta para cada pacote quando necessário.
-7. **Salvar e conferir:** revise catálogo, Bronze, controle, pastas, lista completa de arquivos e objetos já existentes. Marque a confirmação explícita. Qualquer alteração invalida a conferência; o servidor confere novamente antes de disparar o job.
-8. **Upload:** só no modo cliente. Não sobrescreve arquivos; colisões no pacote são recusadas antes da gravação. Depois de enviar, confira novamente.
+1. **Modo:** é a primeira escolha. Demonstração gera apenas a amostra fictícia quando o fluxo for executado. Ambiente de desenvolvimento usa suas exportações e nunca executa a etapa 02.
+2. **Catálogo(s):** na demo, selecione um único catálogo; no desenvolvimento, selecione entrada e saída, que podem ser iguais. O combobox sugere catálogos visíveis. Se um catálogo existente ainda não aparece para o app, informe seu nome; ele será validado antes de criar qualquer estrutura. O app não cria catálogos.
+3. **Resumo de recursos:** a tela exibe cada schema e volume, sua finalidade e se existe ou será criado. Não é necessário digitar ou montar uma pasta de entrada.
+4. **Preparar estrutura:** cria somente os recursos apresentados. Não copia amostra nem executa migração. Aguarde concluir antes de enviar arquivos.
+5. **Opções avançadas:** informe o schema das origens já ingeridas, a onda ou um volume existente, apenas se necessário. O desenvolvimento não pode ler schemas ou volumes reservados à demo. Volumes existentes não são adotados como recursos descartáveis.
+6. **Salvar e conferir arquivos:** revise os destinos e a lista encontrada; marque a confirmação e siga para Executar. Alterar a seleção ou os arquivos invalida essa confirmação.
+7. **Upload:** disponível no desenvolvimento. O app organiza os tipos de arquivo e não sobrescreve nomes existentes. Depois de enviar, confira novamente.
 
 Depois, siga as abas na ordem numerada. Cada execução disparada pelo app carrega um snapshot da configuração; alterações posteriores não mudam o catálogo de uma task que já está na fila. O nome do pipeline e os arquivos de trabalho gerados também incluem catálogo, prefixo e modo, para que uma execução cliente não altere os SQLs usados pelo pipeline da demo.
 
@@ -133,7 +132,9 @@ Para execução direta pelo job, `modo` vazio respeita a configuração salva. T
 
 ## 5. Onde ficam os dados
 
-A aba **Mapa dos dados** mostra cada camada com link para o Catalog Explorer. Com o prefixo padrão:
+A tela Entrada apresenta os nomes efetivos antes de criar, e **Mapa dos dados** oferece os links ao Catalog Explorer. Na interface atual, o prefixo de dados é `<prefixo>_demo` ou `<prefixo>_dev`. A entrada gerenciada usa `/Volumes/<catalogo_entrada>/<prefixo_do_modo>_entrada/arquivos`; resultados e pacotes ficam no volume do controle do modo. A configuração administrativa da instalação permanece no controle original. Instalações legadas mantêm seus nomes até uma nova seleção explícita.
+
+Equivalências por camada:
 
 | Camada | Onde fica | No Qlik |
 |---|---|---|
@@ -189,9 +190,15 @@ Os padrões ficam em `src/config/acelerador.yml`, com um comentário em cada lin
 databricks bundle destroy -p <perfil> --var="catalogo=<catalogo>" --var="warehouse_id=<id>"
 ```
 
-Esse comando não apaga os schemas. Para remover os dados, rode `DROP SCHEMA <catalogo>.qlik_acel_<camada> CASCADE` para cada uma das camadas: `ctrl`, `bronze`, `silver`, `gold` e `sandbox`.
+O `bundle destroy` pede confirmação e remove os recursos gerenciados pelo bundle, como app e job. Ele não apaga automaticamente catálogos, dados gerados por notebooks ou o warehouse existente associado ao app. Confira o resumo exibido pela CLI antes de confirmar.
 
-Se você instalou pelo Caminho A, apague manualmente o app, o job `<app>-fluxo` e o pipeline cujo nome termina em `_demo`.
+### Inventário e limpeza da demonstração
+
+A interface mostra os assets da demo e os recursos que devem ser preservados. O código de inventário mantém identidade/proprietário dos schemas, volumes, tabelas e funções, bloqueia recursos sem procedência, recusa arquivos desconhecidos e invalida o plano se algo mudar. Nenhum catálogo, origem de desenvolvimento ou recurso compartilhado pode entrar na exclusão.
+
+**Estado atual: a execução da exclusão manual permanece desabilitada.** O fluxo principal tem somente as etapas 01–08 e nunca dispara limpeza automática. O módulo de limpeza e a confirmação por frase digitada estão sendo testados com SDK em memória; não há tarefa de exclusão registrada no instalador/job principal. Habilitar uma operação manual separada ainda depende de autorização. Enquanto isso, o endpoint de execução recusa a solicitação sem iniciar job ou excluir assets.
+
+Não remova schemas por nome com `CASCADE` como atalho para limpar uma instalação. Primeiro revise um inventário completo, a procedência dos assets e as dependências.
 
 ## 11. Estrutura do repositório
 
