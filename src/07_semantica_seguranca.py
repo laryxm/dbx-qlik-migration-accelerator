@@ -191,7 +191,7 @@ lin = spark.table(f"{C}.lin_medida_completa").collect()
 doc = spark.table(f"{C}.doc_coluna").collect()
 dir_docs = f"{DIR_SAIDA}/docs"
 os.makedirs(dir_docs, exist_ok=True)
-os.makedirs(f"{WS_DIR}/docs_gerados", exist_ok=True)
+os.makedirs(f"{DIR_TRABALHO}/docs_gerados", exist_ok=True)
 
 todos_termos = []
 for app in APPS:
@@ -229,7 +229,7 @@ for app in APPS:
             linhas_md += ["**Atenção:** conversão com ressalva, validar com o key user.", ""]
     markdown = "\n".join(linhas_md)
     nome_md = f"glossario_{app['app']}.md"
-    for destino in (f"{dir_docs}/{nome_md}", f"{WS_DIR}/docs_gerados/{nome_md}"):
+    for destino in (f"{dir_docs}/{nome_md}", f"{DIR_TRABALHO}/docs_gerados/{nome_md}"):
         with open(destino, "w", encoding="utf-8") as f:
             f.write(markdown)
     todos_termos += termos

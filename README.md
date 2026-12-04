@@ -119,7 +119,7 @@ Na aba **1 · Entrada de dados**:
 7. **Salvar e conferir:** revise catálogo, Bronze, controle, pastas, lista completa de arquivos e objetos já existentes. Marque a confirmação explícita. Qualquer alteração invalida a conferência; o servidor confere novamente antes de disparar o job.
 8. **Upload:** só no modo cliente. Não sobrescreve arquivos; colisões no pacote são recusadas antes da gravação. Depois de enviar, confira novamente.
 
-Depois, siga as abas na ordem numerada. Cada execução disparada pelo app carrega um snapshot da configuração; alterações posteriores não mudam o catálogo de uma task que já está na fila.
+Depois, siga as abas na ordem numerada. Cada execução disparada pelo app carrega um snapshot da configuração; alterações posteriores não mudam o catálogo de uma task que já está na fila. O nome do pipeline e os arquivos de trabalho gerados também incluem catálogo, prefixo e modo, para que uma execução cliente não altere os SQLs usados pelo pipeline da demo.
 
 Para a paridade ser justa, a recarga do Qlik e a ingestão das origens precisam ter a mesma data de corte. Outra opção é comparar só períodos fechados.
 

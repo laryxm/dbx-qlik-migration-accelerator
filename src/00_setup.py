@@ -94,10 +94,12 @@ DIR_QVD     = f"{VOLUME_ENTRADA}/{ENT.get('pasta_qvd', 'qvd')}"
 DIR_SAIDA   = f"{VOLUME}/saida"                             # bundle e documentos gerados
 
 LLM_ENDPOINT = IA["endpoint"]
-PIPELINE_NAME = f"{PUB['nome_bundle']}_{PREFIXO}_demo"
+ESCOPO_AMBIENTE = f"{CATALOG}_{PREFIXO}_{MODO}"
+PIPELINE_NAME = f"{PUB['nome_bundle']}_{ESCOPO_AMBIENTE}"
+DIR_TRABALHO = f"{WS_DIR}/execucoes/{ESCOPO_AMBIENTE}"
 TAGS = {"Owner": AMB["dono"], "onda": ONDA, "gerado_por": "acelerador_qlik", **AMB.get("tags", {})}
 EXECUCAO_ID = _widget("execucao_id", None) or f"interativo-{uuid.uuid4().hex[:8]}"
-DIR_PIPELINE_SQL = f"{WS_DIR}/pipeline_gerado"
+DIR_PIPELINE_SQL = f"{DIR_TRABALHO}/pipeline_gerado"
 # Mesmo rodando uma task isolada pelo Jobs, é preciso conferir a entrada.
 if not APENAS_PREPARAR:
     _conferencia_run = iso.ler_json_local(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json")

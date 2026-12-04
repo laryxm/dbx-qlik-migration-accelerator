@@ -141,6 +141,25 @@ class IsolamentoPuro(unittest.TestCase):
         self.assertEqual(params["apenas_preparar"], "false")
         self.assertNotIn('"modo": "demo"', (ROOT / "instalar/Instalar_pelo_workspace.py").read_text())
 
+    def test_pipeline_e_arquivos_gerados_incluem_catalogo_e_modo(self):
+        setup = ast.parse((ROOT / "src/00_setup.py").read_text(encoding="utf-8"))
+        atribuicoes = {}
+        for n in setup.body:
+            if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in {"ESCOPO_AMBIENTE", "PIPELINE_NAME", "DIR_TRABALHO"}:
+                atribuicoes[n.targets[0].id] = ast.Expression(n.value)
+        caminhos = []
+        for modo, cat in (("cliente", "dados_reais"), ("demo", "dados_demo")):
+            contexto = {"CATALOG": cat, "PREFIXO": "qlik", "MODO": modo, "PUB": {"nome_bundle": "acelerador"}, "WS_DIR": "/Workspace/projeto"}
+            for nome, expr in atribuicoes.items():
+                contexto[nome] = eval(compile(expr, "<escopo>", "eval"), contexto)
+            caminhos.append((contexto["PIPELINE_NAME"], contexto["DIR_TRABALHO"]))
+            self.assertIn(cat, contexto["PIPELINE_NAME"])
+            self.assertIn(modo, contexto["DIR_TRABALHO"])
+        self.assertNotEqual(caminhos[0][0], caminhos[1][0])
+        self.assertNotEqual(caminhos[0][1], caminhos[1][1])
+        self.assertIn('DIR_BUNDLE = f"{DIR_TRABALHO}/bundle_gerado"', (ROOT / "src/06_publicar.py").read_text())
+        self.assertNotIn('{WS_DIR}/docs_gerados', (ROOT / "src/07_semantica_seguranca.py").read_text())
+
     def test_notebooks_e_app_compilam(self):
         for caminho in list((ROOT / "src").glob("*.py")) + [ROOT / "app/app.py"]:
             with self.subTest(arquivo=caminho.name):
