@@ -1,4 +1,5 @@
-fastapi>=0.115.0
+# Versão validada em Python 3.11/3.12; evitar upgrade implícito no deploy.
+fastapi==0.165.0
 uvicorn[standard]>=0.30.0
 databricks-sdk>=0.40.0
 python-multipart>=0.0.9
