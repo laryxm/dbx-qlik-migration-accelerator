@@ -20,7 +20,8 @@ import qlik_parser as qp
 scripts = {}
 for f in sorted(os.listdir(DIR_SCRIPTS)):
     if f.lower().endswith(".qvs"):
-        scripts[f[:-4]] = open(f"{DIR_SCRIPTS}/{f}", encoding="utf-8").read()
+        with open(f"{DIR_SCRIPTS}/{f}", encoding="utf-8") as arquivo:
+            scripts[f[:-4]] = arquivo.read()
 analises = {nome: qp.parse_script(nome, txt) for nome, txt in scripts.items()}
 
 headers = {}
@@ -30,7 +31,13 @@ for f in sorted(os.listdir(DIR_QVD)):
 
 for nome, a in analises.items():
     print(f"{nome:30s} papel={a['papel']:9s} score={a['score']:5} classe={a['classe']:6s} produz={len(a['qvds_produzidos'])} lê={len(a['qvds_lidos'])}")
-print(f"\n{len(headers)} cabeçalhos de QVD lidos")
+n_store = sum(st["tipo"] == "STORE" for a in analises.values() for st in a["statements"])
+print(f"\nEntrada: {DIR_SCRIPTS} · {len(analises)} scripts .qvs · {n_store} STORE reconhecidos · {len(headers)} cabeçalhos de QVD lidos")
+if not analises:
+    raise ValueError(
+        f"Nenhum script .qvs encontrado em {DIR_SCRIPTS}. Confira a pasta selecionada e envie os load scripts "
+        "exportados do Qlik. Cabeçalhos, QVDs completos e arquivos .qvf não substituem os scripts."
+    )
 
 # COMMAND ----------
 
@@ -48,10 +55,40 @@ print(f"\n{len(headers)} cabeçalhos de QVD lidos")
 # DBTITLE 1,Montar tabelas de linhagem
 from pyspark.sql import Row
 
+# Tipos explícitos também quando não há alertas, campos opcionais ou elementos nos arrays.
+# Inferir esses tipos a partir dos dados quebra com EMPTY_SCHEMA/CANNOT_DETERMINE_TYPE.
+SCHEMAS_LINHAGEM = {
+    "lin_qvd": "qvd STRING, script_produtor STRING, papel_script STRING, camada_destino STRING, objeto_destino STRING, profundidade INT, fontes ARRAY<STRING>, campos_script ARRAY<STRING>, consumido_por ARRAY<STRING>, registros_header BIGINT, lineage_header ARRAY<STRING>",
+    "lin_aresta": "origem STRING, tipo_origem STRING, destino STRING, tipo_destino STRING, script STRING",
+    "lin_script": "script STRING, papel STRING, linhas INT, score DOUBLE, classe STRING, construcoes STRING, qvds_produzidos ARRAY<STRING>, qvds_lidos ARRAY<STRING>, alertas ARRAY<STRING>",
+    "lin_statement": "script STRING, ordem INT, tipo STRING, tabela STRING, prefixo STRING, origem_tipo STRING, origem STRING, construcoes ARRAY<STRING>, texto STRING",
+    "qvd_campo": "qvd STRING, tabela STRING, creator_doc STRING, registros BIGINT, lineage ARRAY<STRING>, campo STRING, campo_databricks STRING, simbolos BIGINT, tipo_numero STRING, tags ARRAY<STRING>",
+    "lin_alerta": "script STRING, tipo STRING, detalhe STRING",
+    "gov_section_access_qlik": "script STRING, access STRING, userid STRING, campo STRING, valor STRING",
+    "lin_campo": "qvd STRING, campo STRING, coluna_databricks STRING, tabela_origem STRING, coluna_origem STRING, caminho STRING, transformacoes ARRAY<STRING>, scripts ARRAY<STRING>",
+    "lin_medida": "app STRING, qId STRING, medida_qlik STRING, expressao_qlik STRING, campo_qlik STRING, qvd_app STRING, tabela_origem STRING, coluna_origem STRING, caminho STRING, transformacoes ARRAY<STRING>, scripts ARRAY<STRING>",
+    "lin_sql_origem": "script STRING, tabela_qlik STRING, tabela_origem STRING, construcoes ARRAY<STRING>, funcoes ARRAY<STRING>, trecho STRING",
+}
+
+
+def salvar_linhagem(tabela, linhas):
+    # Dicionários vinculam os valores pelo nome, sem depender da ordem dos campos do Row.
+    spark.createDataFrame([r.asDict() for r in linhas], schema=SCHEMAS_LINHAGEM[tabela]) \
+         .write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.{tabela}")
+
+
 produtor = {}
 for a in analises.values():
     for p in a["qvds_produzidos"]:
         produtor[p["qvd"]] = (a["script"], a["papel"], p)
+
+if not produtor:
+    raise ValueError(
+        f"Nenhum QVD produzido foi identificado nos {len(analises)} scripts .qvs de {DIR_SCRIPTS}. "
+        "Se enviou somente o script de consumo do app, inclua também os scripts de extração/transformação "
+        "que gravam os QVDs (STORE ... INTO ...). Se esses comandos já existem, confira se o parser os reconheceu "
+        "no resumo acima. Substituir um cabeçalho por um QVD completo não resolve a ausência desse mapeamento."
+    )
 
 consumidores = {}
 for a in analises.values():
@@ -98,26 +135,23 @@ for a in analises.values():
         for q in a["qvds_lidos"]:
             arestas.append(Row(origem=q, tipo_origem="QVD", destino=a["script"], tipo_destino="APP", script=a["script"]))
 
-spark.createDataFrame(linhas_qvd).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_qvd")
-spark.createDataFrame(arestas).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_aresta")
+salvar_linhagem("lin_qvd", linhas_qvd)
+salvar_linhagem("lin_aresta", arestas)
 
-spark.createDataFrame([Row(
+salvar_linhagem("lin_script", [Row(
     script=a["script"], papel=a["papel"], linhas=a["linhas"], score=float(a["score"]), classe=a["classe"],
     construcoes=json.dumps(a["construcoes"], ensure_ascii=False), qvds_produzidos=[p["qvd"] for p in a["qvds_produzidos"]],
-    qvds_lidos=a["qvds_lidos"], alertas=a["alertas"]) for a in analises.values()]
-).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_script")
+    qvds_lidos=a["qvds_lidos"], alertas=a["alertas"]) for a in analises.values()])
 
-spark.createDataFrame([Row(
+salvar_linhagem("lin_statement", [Row(
     script=s["script"], ordem=s["ordem"], tipo=s["tipo"], tabela=s["tabela"], prefixo=s["prefixo"],
     origem_tipo=s["origem_tipo"], origem=s["origem"], construcoes=s["construcoes"], texto=s["texto"])
-    for a in analises.values() for s in a["statements"]]
-).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_statement")
+    for a in analises.values() for s in a["statements"]])
 
-spark.createDataFrame([Row(
+salvar_linhagem("qvd_campo", [Row(
     qvd=q, tabela=h["tabela"], creator_doc=h["creator_doc"], registros=h["registros"], lineage=h["lineage"],
     campo=c["campo"], campo_databricks=qp.nome_campo(c["campo"]), simbolos=c["simbolos"],
-    tipo_numero=c["tipo_numero"], tags=c["tags"]) for q, h in headers.items() for c in h["campos"]]
-).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.qvd_campo")
+    tipo_numero=c["tipo_numero"], tags=c["tags"]) for q, h in headers.items() for c in h["campos"]])
 
 for t in ["lin_qvd", "lin_aresta", "lin_script", "lin_statement", "qvd_campo"]:
     spark.sql(tags_sql("TABLE", f"{C}.{t}"))
@@ -158,7 +192,7 @@ for a in analises.values():
             elif len(comuns) == 1:
                 alertas.append(Row(script=a["script"], tipo="associacao",
                     detalhe=f"{qvds[i]} e {qvds[j]} associam por {comuns[0]}. Vira FK declarada no star schema."))
-spark.createDataFrame(alertas).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_alerta")
+salvar_linhagem("lin_alerta", alertas)
 spark.sql(tags_sql("TABLE", f"{C}.lin_alerta"))
 display(spark.table(f"{C}.lin_alerta"))
 
@@ -170,7 +204,7 @@ sa = [Row(script=a["script"], access=r.get("ACCESS"), userid=r.get("USERID"),
           valor=[v for k, v in r.items() if k not in ("ACCESS", "USERID", "PASSWORD", "NTNAME")][0])
       for a in analises.values() for r in a["section_access"]]
 if sa:
-    spark.createDataFrame(sa).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.gov_section_access_qlik")
+    salvar_linhagem("gov_section_access_qlik", sa)
     spark.sql(tags_sql("TABLE", f"{C}.gov_section_access_qlik"))
     display(spark.table(f"{C}.gov_section_access_qlik"))
 
@@ -225,8 +259,7 @@ for qvd, (script, papel, p) in produtor.items():
             lin_campo.append(Row(qvd=qvd, campo=campo, coluna_databricks=qp.nome_campo(campo),
                                  tabela_origem=r["tabela_origem"], coluna_origem=r["coluna_origem"],
                                  caminho=" <- ".join(r["caminho"]), transformacoes=r["transformacoes"], scripts=r["scripts"]))
-spark.createDataFrame([tuple(r) for r in lin_campo], "qvd STRING, campo STRING, coluna_databricks STRING, tabela_origem STRING, coluna_origem STRING, caminho STRING, transformacoes ARRAY<STRING>, scripts ARRAY<STRING>") \
-     .write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_campo")
+salvar_linhagem("lin_campo", lin_campo)
 spark.sql(tags_sql("TABLE", f"{C}.lin_campo"))
 display(spark.sql(f"SELECT qvd, campo, tabela_origem, coluna_origem, transformacoes FROM {C}.lin_campo ORDER BY qvd, campo"))
 
@@ -236,7 +269,8 @@ display(spark.sql(f"SELECT qvd, campo, tabela_origem, coluna_origem, transformac
 app_json = [f for f in os.listdir(DIR_APPS) if f.endswith("_medidas.json")]
 lin_medida = []
 for f in app_json:
-    app = json.load(open(f"{DIR_APPS}/{f}", encoding="utf-8"))
+    with open(f"{DIR_APPS}/{f}", encoding="utf-8") as arquivo:
+        app = json.load(arquivo)
     a = analises.get(app["app"])
     campo_qvd = {}
     for st in a["statements"]:
@@ -251,8 +285,7 @@ for f in app_json:
                     lin_medida.append(Row(app=app["app"], qId=m["qId"], medida_qlik=m["title"], expressao_qlik=m["expression"],
                                           campo_qlik=campo, qvd_app=qvd, tabela_origem=r["tabela_origem"], coluna_origem=r["coluna_origem"],
                                           caminho=" <- ".join(r["caminho"]), transformacoes=r["transformacoes"], scripts=r["scripts"]))
-spark.createDataFrame([tuple(r) for r in lin_medida], "app STRING, qId STRING, medida_qlik STRING, expressao_qlik STRING, campo_qlik STRING, qvd_app STRING, tabela_origem STRING, coluna_origem STRING, caminho STRING, transformacoes ARRAY<STRING>, scripts ARRAY<STRING>") \
-     .write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_medida")
+salvar_linhagem("lin_medida", lin_medida)
 spark.sql(tags_sql("TABLE", f"{C}.lin_medida"))
 display(spark.sql(f"""
 SELECT medida_qlik, campo_qlik, qvd_app,
@@ -281,8 +314,7 @@ SELECT
 sql_regras = [Row(script=a["script"], tabela_qlik=r["tabela"], tabela_origem=r["origem"],
                   construcoes=r["construcoes"], funcoes=r["funcoes"], trecho=r["texto"])
               for a in analises.values() for r in a.get("sql_origem_regras", [])]
-schema_sql = "script STRING, tabela_qlik STRING, tabela_origem STRING, construcoes ARRAY<STRING>, funcoes ARRAY<STRING>, trecho STRING"
-spark.createDataFrame([tuple(r) for r in sql_regras], schema_sql).write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.lin_sql_origem")
+salvar_linhagem("lin_sql_origem", sql_regras)
 spark.sql(tags_sql("TABLE", f"{C}.lin_sql_origem"))
 display(spark.table(f"{C}.lin_sql_origem"))
 
