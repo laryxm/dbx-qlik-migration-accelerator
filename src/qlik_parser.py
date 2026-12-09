@@ -4,6 +4,7 @@ Extrai statements, tabelas em memória, QVDs lidos e gravados, fontes de banco,
 construções de risco semântico e um score de complexidade por script.
 Não executa nada e não lê dados: trabalha só com texto de script e cabeçalho XML.
 """
+import os
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, asdict
@@ -30,6 +31,7 @@ ALERTAS = {
     "SQL_ORIGEM_FUNCAO": "SQL de origem chama função do banco. A regra roda no Oracle, não no Qlik: decidir entre trazer o resultado pela consulta do conector ou reproduzir a função no silver.",
     "SQL_ORIGEM_JOIN": "SQL de origem com join. O QVD de extract já é uma transformação: ingerir as tabelas base e levar o join para o silver, ou manter a consulta no conector.",
     "SQL_ORIGEM_AGREGACAO": "SQL de origem agrega dados. O bronze deixa de ser cópia fiel da fonte: avaliar ingerir o detalhe.",
+    "STORE_DINAMICO": "STORE com nome de tabela ou arquivo montado em tempo de execução (variável de SUB/CALL). O QVD não foi identificado: mapear à mão.",
     "CONCATENATE": "Concatenate alinha por nome de campo e preenche ausentes com nulo. Em SQL, UNION ALL BY NAME ou colunas explícitas.",
 }
 
@@ -71,9 +73,21 @@ def _statements(texto):
     return out
 
 
+_CONTROLE = re.compile(r"^\s*(IF\b.*\bTHEN|ELSEIF\b.*\bTHEN|ELSE|END\s*IF\b.*|FOR\b.*|NEXT\b.*|SUB\b.*|END\s*SUB\b.*|DO\b.*|LOOP\b.*)\s*$", re.I)
+
+
+def _sem_controle(s):
+    """Remove do início do statement as linhas de controle (IF/ENDIF/FOR/NEXT/SUB...), que no Qlik terminam
+    no fim da linha, sem ponto e vírgula, e por isso ficam grudadas no statement seguinte."""
+    linhas = s.split("\n")
+    while linhas and (not linhas[0].strip() or _CONTROLE.match(linhas[0])):
+        linhas.pop(0)
+    return "\n".join(linhas).strip()
+
+
 def _resolver(s, variaveis):
     for _ in range(3):
-        s = re.sub(r"\$\((\w+)\)", lambda m: variaveis.get(m.group(1), m.group(0)), s)
+        s = re.sub(r"\$\(([\w\.]+)\)", lambda m: variaveis.get(m.group(1), m.group(0)), s)
     return s
 
 
@@ -120,8 +134,12 @@ class Statement:
 def _itens_load(corpo):
     """Lista de (nome_do_campo, expressão) do LOAD ou do SELECT."""
     m = re.search(r"\bLOAD\b(.*?)\b(FROM|RESIDENT|INLINE|AUTOGENERATE)\b", corpo, flags=re.I | re.S)
+    eh_sql = False
     if not m:
         m = re.search(r"\bSELECT\b(.*?)\bFROM\b", corpo, flags=re.I | re.S)
+        eh_sql = bool(m)
+    if not m:   # preceding load (LOAD ... ; seguido de outro LOAD): a lista vai até o fim do statement
+        m = re.search(r"^\s*LOAD\b(.*?)(\bWHERE\b|$)", corpo, flags=re.I | re.S)
     if not m:
         return []
     lista, prof, buf = [], 0, ""
@@ -137,15 +155,18 @@ def _itens_load(corpo):
             buf += ch
     lista.append(buf)
     itens = []
+    if lista:
+        lista[0] = re.sub(r"(?i)^\s*DISTINCT\b", "", lista[0])
     for item in lista:
         item = " ".join(item.split())
         if not item:
             continue
-        a = re.search(r"^(.*)\bas\s+(\[[^\]]+\]|\w+)\s*$", item, flags=re.I)
+        a = re.search(r"^(.*)\bas\s+(\[[^\]]+\]|[\w\.]+)\s*$", item, flags=re.I)
         if a:
             itens.append((a.group(2).strip("[]"), a.group(1).strip()))
         else:
-            itens.append((re.sub(r"^\w+\.", "", item).strip("[]"), item))
+            # no SQL, "t.coluna" é tabela.coluna; no LOAD do Qlik, "CAMPO.TABELA" é o nome do campo (Qualify)
+            itens.append(((re.sub(r"^\w+\.", "", item) if eh_sql else item).strip("[]"), item))
     return itens
 
 
@@ -195,11 +216,16 @@ def parse_script(nome, texto):
     em_section_access = False
     section_access = []
     ultimo_label = None
+    apagadas = set()    # tabelas removidas com DROP (não contam mais para Exists)
+    gravados, versao, retrato = {}, {}, {}   # versões de QVD regravado no mesmo script e origens no momento do STORE
     for i, s in enumerate(_statements(texto)):
+        s = _sem_controle(s)
+        if not s:
+            continue
         s_res = _resolver(s, variaveis)
         u = s_res.upper().strip()
         cons = _construcoes(s)
-        mvar = re.match(r"^(LET|SET)\s+(\w+)\s*=\s*(.*)$", s_res, flags=re.I | re.S)
+        mvar = re.match(r"^(LET|SET)\s+([\w\.]+)\s*=\s*(.*)$", s_res, flags=re.I | re.S)
         if mvar:
             val = mvar.group(3).strip()
             if val.startswith("'") and val.endswith("'"):
@@ -217,22 +243,41 @@ def parse_script(nome, texto):
         if re.match(r"^LIB\s+CONNECT\s+TO", u):
             stmts.append(Statement(nome, i, "CONEXAO", alvo=re.sub(r"(?i)^LIB\s+CONNECT\s+TO\s+", "", s_res).strip("'\" "), texto=s[:400]))
             continue
-        mstore = re.match(r"^STORE\s+(\w+)\s+INTO\s+(\[[^\]]+\]|\S+)", s_res, flags=re.I)
+        mstore = re.match(r"^STORE\s+(\[[^\]]+\]|[\w\.]+)\s+INTO\s+(\[[^\]]+\]|'[^']+'|\S+)", s_res, flags=re.I)
         if mstore:
-            t, arq = mstore.group(1), _nome_arquivo(mstore.group(2))
-            stmts.append(Statement(nome, i, "STORE", tabela=t, alvo=arq, construcoes=cons, texto=s[:400]))
+            t, arq = mstore.group(1).strip("[]"), _nome_arquivo(mstore.group(2))
+            if "$(" in t or "$(" in arq:
+                cons.append("STORE_DINAMICO")
+                stmts.append(Statement(nome, i, "STORE_DINAMICO", tabela=t, alvo=arq, construcoes=cons, texto=s[:400]))
+                continue
+            if arq.lower() in gravados:
+                # o mesmo arquivo gravado de novo no script é outro conteúdo: vira uma nova versão
+                gravados[arq.lower()] += 1
+                base_arq, ext = os.path.splitext(arq)
+                versao[arq.lower()] = f"{base_arq}__v{gravados[arq.lower()]}{ext}"
+            else:
+                gravados[arq.lower()] = 1
+                versao[arq.lower()] = arq
+            alvo_v = versao[arq.lower()]
+            retrato[i] = (set(tabelas.get(t, {}).get("fontes", set())), list(tabelas.get(t, {}).get("campos", [])),
+                          {k: {"origens": set(v["origens"]), "exprs": list(v["exprs"])} for k, v in lin.get(t, {}).items()},
+                          set(estrela.get(t, set())))
+            stmts.append(Statement(nome, i, "STORE", tabela=t, alvo=alvo_v, construcoes=cons, texto=s[:400]))
             continue
         if re.match(r"^DROP\s+TABLES?\b", u):
-            stmts.append(Statement(nome, i, "DROP", alvo=re.sub(r"(?i)^DROP\s+TABLES?\s+", "", s_res).strip(), texto=s[:400]))
+            alvo_drop = re.sub(r"(?i)^DROP\s+TABLES?\s+", "", s_res).strip()
+            stmts.append(Statement(nome, i, "DROP", alvo=alvo_drop, texto=s[:400]))
+            # tabela apagada sai da memória: deixa de contar como origem para Exists posteriores
+            apagadas.update(t.strip().strip("[]") for t in re.split(r"\s*,\s*", alvo_drop))
             continue
         label = None
-        mlabel = re.match(r"^(\w+)\s*:\s*(.*)$", s_res, flags=re.S)
+        mlabel = re.match(r"^(\[[^\]]+\]|[\w\.]+)\s*:\s*(.*)$", s_res, flags=re.S)
         corpo = s_res
         if mlabel and not re.match(r"^(LIB|SQL)$", mlabel.group(1), flags=re.I):
-            label, corpo = mlabel.group(1), mlabel.group(2)
+            label, corpo = mlabel.group(1).strip("[]"), mlabel.group(2)
         prefixo, alvo = None, None
-        mp = re.match(r"^\s*(LEFT\s+|RIGHT\s+|INNER\s+|OUTER\s+)?(JOIN|KEEP)\s*(\((\w+)\))?\s*(.*)$", corpo, flags=re.I | re.S)
-        mc = re.match(r"^\s*(NO)?CONCATENATE\s*(\((\w+)\))?\s*(.*)$", corpo, flags=re.I | re.S)
+        mp = re.match(r"^\s*(LEFT\s+|RIGHT\s+|INNER\s+|OUTER\s+)?(JOIN|KEEP)\s*(\(\s*\[?([^\]\)]+?)\]?\s*\))?\s*(.*)$", corpo, flags=re.I | re.S)
+        mc = re.match(r"^\s*(NO)?CONCATENATE\s*(\(\s*\[?([^\]\)]+?)\]?\s*\))?\s*(.*)$", corpo, flags=re.I | re.S)
         if mp:
             tipo_join = (mp.group(1) or "OUTER ").strip().upper()
             prefixo = f"{tipo_join}_JOIN"
@@ -242,12 +287,15 @@ def parse_script(nome, texto):
         elif mc and not mc.group(1):
             prefixo, alvo, corpo = "CONCATENATE", mc.group(3) or ultimo_label, mc.group(4)
             cons.append("CONCATENATE")
+        elif mc:
+            corpo = mc.group(4)
+        corpo = re.sub(r"(?i)^\s*INTERVALMATCH\s*\([^)]*\)\s*", "", corpo)
         mapping = bool(re.match(r"^\s*MAPPING\s+", corpo, flags=re.I))
         if mapping:
             corpo = re.sub(r"(?i)^\s*MAPPING\s+", "", corpo)
             cons.append("MAPPING_LOAD")
         origem_tipo, origem = None, None
-        if re.match(r"^\s*SQL\s+SELECT", corpo, flags=re.I):
+        if re.match(r"^\s*(SQL\s+)?SELECT\b", corpo, flags=re.I):
             mt = re.search(r"\bFROM\s+([\w\.\"]+)", corpo, flags=re.I)
             origem_tipo, origem = "BANCO", (mt.group(1).replace('"', "") if mt else None)
             tipo = "SQL_SELECT"
@@ -259,21 +307,25 @@ def parse_script(nome, texto):
         elif re.match(r"^\s*LOAD\b", corpo, flags=re.I):
             tipo = "LOAD"
             mf = re.search(r"\bFROM\s+(\[[^\]]+\]|\S+)\s*(\(\s*(\w+)[^)]*\))?", corpo, flags=re.I)
-            mr = re.search(r"\bRESIDENT\s+(\w+)", corpo, flags=re.I)
+            mr = re.search(r"\bRESIDENT\s+(\[[^\]]+\]|[\w\.]+)", corpo, flags=re.I)
             if re.search(r"\bINLINE\b", corpo, flags=re.I):
                 origem_tipo, origem = "INLINE", None
             elif mr:
-                origem_tipo, origem = "RESIDENT", mr.group(1)
+                origem_tipo, origem = "RESIDENT", mr.group(1).strip("[]")
             elif mf:
                 arq = _nome_arquivo(mf.group(1))
                 fmt = (mf.group(3) or "").lower()
                 origem_tipo = "QVD" if fmt == "qvd" or arq.lower().endswith(".qvd") else "ARQUIVO"
-                origem = arq
+                origem = versao.get(arq.lower(), arq) if origem_tipo == "QVD" else arq
             elif re.search(r"\bAUTOGENERATE\b", corpo, flags=re.I):
                 origem_tipo = "AUTOGENERATE"
         else:
             continue
         tabela = alvo or label or ultimo_label
+        if tabela and tabela in apagadas:
+            apagadas.discard(tabela)
+            if not prefixo:      # recriada depois do DROP: é outra tabela, começa do zero
+                tabelas.pop(tabela, None); lin.pop(tabela, None); estrela.pop(tabela, None)
         if not prefixo and label:
             ultimo_label = label
         if em_section_access:
@@ -298,7 +350,7 @@ def parse_script(nome, texto):
             if "EXISTS" in cons:
                 # Exists depende de tudo que já foi carregado antes no script
                 for outra, oinfo in list(tabelas.items()):
-                    if outra != tabela:
+                    if outra != tabela and outra not in apagadas:
                         info["fontes"] |= oinfo["fontes"]
             # linhagem por campo
             mapa = lin.setdefault(tabela, {})
@@ -342,13 +394,15 @@ def parse_script(nome, texto):
     produzidos = []
     for st in stmts:
         if st.tipo == "STORE":
-            fontes = sorted(tabelas.get(st.tabela, {}).get("fontes", set()))
+            r_fontes, r_campos, r_lin, r_estrela = retrato.get(st.ordem, (tabelas.get(st.tabela, {}).get("fontes", set()),
+                tabelas.get(st.tabela, {}).get("campos", []), lin.get(st.tabela, {}), estrela.get(st.tabela, set())))
+            fontes = sorted(r_fontes)
             fontes = [f for f in fontes if not (f[0] == "QVD" and f[1] == st.alvo)]
-            mapa = lin.get(st.tabela, {})
+            mapa = r_lin
             produzidos.append({"qvd": st.alvo, "tabela": st.tabela, "fontes": fontes,
-                               "campos": tabelas.get(st.tabela, {}).get("campos", []),
+                               "campos": r_campos,
                                "linhagem_campos": {k: {"origens": sorted(v["origens"]), "exprs": v["exprs"]} for k, v in mapa.items()},
-                               "estrela": sorted(estrela.get(st.tabela, set()))})
+                               "estrela": sorted(r_estrela)})
     lidos = sorted({st.origem for st in stmts if st.origem_tipo == "QVD"})
     score = round(sum(PESOS.get(c, 0) for c in todas), 1)
     if produzidos and all(all(f[0] == "BANCO" for f in p["fontes"]) for p in produzidos):
