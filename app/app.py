@@ -7,11 +7,14 @@ Revisões humanas (aprovar ou rejeitar código gerado) são gravadas com o e-mai
 
 O motor continua sendo o job de notebooks: o app só orquestra e lê. Sem o app, tudo roda pelo job.
 """
+import asyncio
+import hashlib
 import io
 import json
 import os
 import time
 import zipfile
+from pathlib import PurePosixPath
 from datetime import datetime, timezone
 
 from databricks.sdk import WorkspaceClient
@@ -64,6 +67,11 @@ async def sem_cache_na_interface(request: Request, call_next):
 
 
 # --------------------------------------------------------------------------- utilitários
+def com_trava(funcao, *args):
+    with TRAVA:
+        return funcao(*args)
+
+
 def usuario(request: Request) -> str:
     return request.headers.get("X-Forwarded-Email") or request.headers.get("X-Forwarded-Preferred-Username") or "desconhecido"
 
@@ -132,7 +140,7 @@ def ler_arquivo(caminho: str) -> bytes | None:
     except NotFound:
         return None
     except Exception as erro:
-        raise HTTPException(503, f"Não foi possível ler {caminho}: {erro}") from erro
+        raise HTTPException(503, f"Não foi possível ler {caminho}: acesso negado ou serviço indisponível. Confira USE CATALOG, USE SCHEMA e READ VOLUME do app.") from erro
 
 
 def gravar_arquivo(caminho: str, dados: bytes):
@@ -145,8 +153,12 @@ def config_efetiva() -> dict:
 
 
 def ambiente_ativo(cfg=None):
+    cfg = cfg if cfg is not None else config_efetiva()
     try:
-        return iso.resolver_ambiente(cfg if cfg is not None else config_efetiva(), CATALOGO_INSTALACAO, PREFIXO)
+        estrategia = cfg.get("ambiente", {}).get("estrategia_ingestao")
+        if estrategia not in (None, "planejar", "existente"):
+            raise ValueError("Escolha Planejar a ingestão ou Tabelas já estão no Databricks.")
+        return iso.resolver_ambiente(cfg, CATALOGO_INSTALACAO, PREFIXO)
     except ValueError as erro:
         raise HTTPException(409, str(erro)) from erro
 
@@ -170,11 +182,11 @@ def conferir_entrada(cfg=None):
     try:
         w.catalogs.get(a["catalogo"])
     except Exception as erro:
-        raise HTTPException(409, f"Catálogo {a['catalogo']} não acessível: {erro}. Use Preparar destino, sem gerar dados, para o job conceder acesso; se necessário, peça ao administrador USE CATALOG para o service principal do app.") from erro
+        raise HTTPException(409, f"Catálogo {a['catalogo']} não acessível. Continue na Entrada para criar/conferir a área gerenciada sem gerar dados; se necessário, peça ao administrador USE CATALOG para o service principal do app.") from erro
     try:
         arquivos = iso.listar_sdk(w.files, a["entrada"])
     except Exception as erro:
-        raise HTTPException(503, f"Não foi possível conferir {a['entrada']}: {erro}. Prepare o destino ou confira READ VOLUME do app.") from erro
+        raise HTTPException(503, f"Não foi possível conferir {a['entrada']}: acesso negado ou serviço indisponível. Confira USE CATALOG, USE SCHEMA e READ VOLUME do app. Nenhuma pasta será tratada como vazia sem acesso.") from erro
     def marcador(caminho):
         bruto = ler_arquivo(caminho)
         try:
@@ -226,7 +238,12 @@ def schemas_disponiveis(catalogo: str):
         iso.identificador(catalogo, "Catálogo")
     except ValueError as erro:
         raise HTTPException(400, str(erro)) from erro
-    return {"schemas": sorted(s.name for s in w.schemas.list(catalog_name=catalogo))}
+    try:
+        return {"schemas": sorted(s.name for s in w.schemas.list(catalog_name=catalogo))}
+    except NotFound as erro:
+        raise HTTPException(404, "Catálogo não encontrado ou não visível para o app.") from erro
+    except Exception as erro:
+        raise HTTPException(403, "Não foi possível listar os schemas. Confira USE CATALOG e acesso de leitura do app; não significa que o catálogo esteja vazio.") from erro
 
 
 @app.get("/api/catalogos/{catalogo}/schemas/{schema}/volumes")
@@ -235,24 +252,85 @@ def volumes_disponiveis(catalogo: str, schema: str):
         iso.identificador(catalogo, "Catálogo"); iso.identificador(schema, "Schema")
     except ValueError as erro:
         raise HTTPException(400, str(erro)) from erro
-    return {"volumes": sorted(f"/Volumes/{catalogo}/{schema}/{v.name}" for v in w.volumes.list(catalog_name=catalogo, schema_name=schema))}
+    try:
+        return {"volumes": sorted(f"/Volumes/{catalogo}/{schema}/{v.name}" for v in w.volumes.list(catalog_name=catalogo, schema_name=schema))}
+    except NotFound as erro:
+        raise HTTPException(404, "Schema não encontrado ou não visível para o app.") from erro
+    except Exception as erro:
+        raise HTTPException(403, "Não foi possível listar volumes. Confira USE CATALOG, USE SCHEMA e acesso de leitura do app; não significa que o schema esteja vazio.") from erro
+
+
+def inspecionar_destino(a):
+    """Somente leitura: distingue ausência, acesso desconhecido e procedência comprovada."""
+    partes = a["entrada"].split("/")
+    volume_nome = ".".join(partes[2:5])
+    destino = {"catalogo": partes[2], "schema": partes[3], "volume": partes[4],
+               "caminho": a["entrada"], "existe": None, "preparado": False,
+               "total_arquivos": None, "total_bytes": None, "arquivos": [], "bloqueios": [], "avisos": []}
+    recursos, observados, ausentes = [], {}, []
+    for r in a["recursos"]:
+        try:
+            obj = w.schemas.get(full_name=r["nome"]) if r["tipo"] == "schema" else w.volumes.read(name=r["nome"])
+            info = ciclo_vida.dados(obj)
+            observados[r["nome"]] = info
+            estado = "Já existe — identidade será conferida"
+            existe = True
+        except NotFound:
+            estado, existe = "Será criado ao continuar", False
+            ausentes.append(r["nome"])
+        except Exception:
+            estado, existe = "Sem acesso para conferir — não é uma pasta vazia", None
+            destino["avisos"].append(f"Não foi possível consultar {r['nome']}. A preparação usa a identidade do job; se necessário, solicite os acessos mínimos ao administrador.")
+        if r["nome"] == volume_nome:
+            destino["existe"] = existe
+        recursos.append({**r, "estado": estado})
+    registro, consultou_registro = None, True
+    try:
+        registro = iso.ler_json_sdk(w.files, f"{a['volume']}/{ciclo_vida.REGISTRO}")
+    except Exception:
+        consultou_registro = False
+        destino["avisos"].append("Não foi possível conferir o registro da área gerenciada. Nenhum recurso será adotado silenciosamente.")
+    if registro:
+        if (registro.get("instalacao") != ciclo_vida.identidade(CATALOGO_INSTALACAO, PREFIXO)
+            or registro.get("modo") != a["modo"] or registro.get("catalogo") != a["catalogo"]
+            or registro.get("prefixo") != a["prefixo"] or registro.get("entrada") != a["entrada"]
+            or registro.get("volume") != a["volume"]):
+            destino["bloqueios"].append("O destino está vinculado a outra instalação, seleção ou modo. Os recursos existentes serão preservados.")
+        for r in a["recursos"]:
+            info = observados.get(r["nome"])
+            if info is None:
+                continue
+            if r["tipo"] == "schema":
+                real = {k: info.get(k) for k in ("schema_id", "owner")}
+                esperado = registro.get("schemas", {}).get(r["nome"])
+            else:
+                real = {"id": str(info.get("volume_id")), "owner": info.get("owner")}
+                esperado = registro.get("volumes", {}).get(r["nome"])
+            if not esperado or esperado != real:
+                destino["bloqueios"].append(f"Identidade/proprietário diferente do registro em {r['nome']}. Nenhum recurso preexistente será adotado.")
+    elif a.get("interface_v2") and consultou_registro and observados:
+        destino["bloqueios"].append("Há schema ou volume preexistente sem registro de criação pelo acelerador. Preserve essa área e escolha outro destino; não adotaremos dados do cliente.")
+    if destino["existe"]:
+        try:
+            arquivos = iso.listar_sdk(w.files, a["entrada"])
+            destino.update(arquivos=arquivos, total_arquivos=len(arquivos), total_bytes=sum(f["bytes"] for f in arquivos))
+            if arquivos:
+                destino["avisos"].append("O volume já contém arquivos. Revise a lista; upload e cópia nunca sobrescrevem nomes existentes.")
+        except Exception:
+            destino["avisos"].append("Volume existente, mas não foi possível listar os arquivos. Confira USE SCHEMA e READ VOLUME do app; conteúdo desconhecido, não vazio.")
+    elif destino["existe"] is False:
+        destino.update(total_arquivos=0, total_bytes=0)
+    destino["preparado"] = bool(registro and not destino["bloqueios"] and not ausentes
+                                and len(observados) == len(a["recursos"])
+                                and destino["existe"] and destino["total_arquivos"] is not None)
+    return recursos, destino
 
 
 @app.post("/api/entrada/previa")
 def previa_entrada(d: ConferenciaEntrada):
     a = ambiente_ativo(d.configuracao)
-    recursos = []
-    for r in a["recursos"]:
-        try:
-            if r["tipo"] == "schema":
-                w.schemas.get(full_name=r["nome"])
-            else:
-                w.volumes.read(name=r["nome"])
-            estado = "Já existe — será conferido antes do uso"
-        except NotFound:
-            estado = "Será criado ao preparar"
-        recursos.append({**r, "estado": estado})
-    return {"ambiente": a, "recursos": recursos}
+    recursos, destino = inspecionar_destino(a)
+    return {"ambiente": a, "recursos": recursos, "destino": destino}
 
 
 class ConfirmacaoLimpeza(BaseModel):
@@ -299,7 +377,8 @@ def contexto(request: Request):
             "schema_ctrl": a["controle"], "volume": a["volume"], "job_id": JOB_ID,
             "job_url": f"{host}/jobs/{JOB_ID}", "host": host, "usuario": usuario(request), "endpoint": ENDPOINT,
             "passos": PASSOS, "entrada": a["pastas"], "modo": cfg.get("ambiente", {}).get("modo", "cliente"),
-            "erro_isolamento": erro}
+            "estrategia_ingestao": cfg.get("ambiente", {}).get("estrategia_ingestao"),
+            "schema_bronze": cfg.get("ambiente", {}).get("schema_bronze"), "erro_isolamento": erro}
 
 
 @app.get("/api/visao")
@@ -372,8 +451,7 @@ def get_config():
 async def put_config(request: Request):
     """Grava só o que mudou em relação à configuração efetiva (o resto continua no padrão do pacote)."""
     nova = await request.json()
-    with TRAVA:
-        return salvar_config(request, nova)
+    return await asyncio.to_thread(com_trava, salvar_config, request, nova)
 
 
 def salvar_config(request, nova):
@@ -409,7 +487,7 @@ def _listar(d):
     except NotFound:
         return []
     except Exception as erro:
-        raise HTTPException(503, f"Não foi possível listar {d}: {erro}") from erro
+        raise HTTPException(503, f"Não foi possível listar {d}: acesso negado ou serviço indisponível. Confira USE CATALOG, USE SCHEMA e READ VOLUME do app; não é uma pasta vazia.") from erro
 
 
 @app.get("/api/coleta")
@@ -458,9 +536,10 @@ def _destino(nome: str) -> str | None:
 
 @app.post("/api/coleta/upload")
 async def upload(request: Request, arquivo: UploadFile):
-    dados = await arquivo.read()
-    with TRAVA:
-        return receber_upload(request, arquivo.filename, dados)
+    dados = await arquivo.read(LIMITE_COPIA_ENTRADA + 1)
+    if len(dados) > LIMITE_COPIA_ENTRADA:
+        raise HTTPException(413, "Upload acima de 512 MB. Para arquivos maiores, use envio direto às subpastas do volume gerenciado exibido na Entrada e revise depois.")
+    return await asyncio.to_thread(com_trava, receber_upload, request, arquivo.filename, dados)
 
 
 def receber_upload(request, nome_arquivo, dados):
@@ -468,7 +547,17 @@ def receber_upload(request, nome_arquivo, dados):
     rel = conferir_entrada()
     if rel["ambiente"]["modo"] != "cliente" or not rel["ok"]:
         raise HTTPException(409, "Upload só é permitido em entrada cliente isolada. " + " ".join(rel["bloqueios"]))
-    DIRS = rel["ambiente"]["pastas"]
+    a = rel["ambiente"]
+    esperado = request.headers.get("X-Qlik-Entrada")
+    if esperado and esperado.rstrip("/") != a["entrada"]:
+        raise HTTPException(409, "A seleção da área de entrada mudou desde que o upload foi aberto. Confirme o destino novamente; nenhum arquivo foi gravado.")
+    if a.get("interface_v2"):
+        if not a.get("entrada_gerenciada"):
+            raise HTTPException(409, "Upload somente na área criada pelo acelerador. Preserve o volume existente como origem e copie para a entrada gerenciada.")
+        _, destino = inspecionar_destino(a)
+        if not destino["preparado"]:
+            raise HTTPException(409, "A área de entrada ainda não está pronta ou não tem procedência confirmada. Continue na Entrada para criá-la/conferi-la antes do upload.")
+    DIRS = a["pastas"]
     gravados, ignorados, pendentes = [], [], []
     if nome_arquivo.lower().endswith(".zip"):
         try:
@@ -509,6 +598,151 @@ def receber_upload(request, nome_arquivo, dados):
         gravados.append(f"{destino}/{nome}")
     registrar_evento(request, "app_coleta", f"{len(gravados)} arquivo(s) enviados", detalhe={"gravados": gravados, "ignorados": ignorados})
     return {"gravados": gravados, "ignorados": ignorados}
+
+
+# Arquivos que já estão no Workspace são fontes somente leitura. A cópia tem plano
+# assinado e confirmação própria; nunca usa seus schemas como destino descartável.
+LIMITE_COPIA_ENTRADA = 512 * 1024 * 1024
+
+
+class OrigemArquivos(BaseModel):
+    origem: str
+
+
+class CopiaArquivos(OrigemArquivos):
+    plano_id: str
+    confirmado: bool = False
+
+
+def planejar_copia_entrada(origem):
+    cfg = config_efetiva()
+    a = ambiente_ativo(cfg)
+    if a["modo"] != "cliente" or not a.get("entrada_gerenciada"):
+        raise HTTPException(409, "Cópia disponível somente no desenvolvimento para a entrada gerenciada pelo acelerador.")
+    try:
+        origem = iso.caminho_volume(origem)
+        partes = origem.split("/")
+        for parte in partes[2:5]:
+            iso.identificador(parte, "Origem dos arquivos")
+    except ValueError as erro:
+        raise HTTPException(400, str(erro)) from erro
+    origem_cf = origem.casefold()
+    if origem_cf == a["entrada"].casefold():
+        _, destino = inspecionar_destino(a)
+        if not destino["preparado"]:
+            raise HTTPException(409, "A entrada existente não tem identidade/procedência confirmada. Não será adotada.")
+        return {"origem": a["entrada"], "destino": a["entrada"], "ja_no_destino": True,
+                "arquivos": [{**f, "destino": a["entrada"] + "/" + f["caminho"]} for f in destino["arquivos"]],
+                "ignorados": [], "bloqueios": [], "avisos": ["Os arquivos já estão na área criada pelo acelerador. Não é necessário copiá-los; revise a entrada para continuar."],
+                "total_bytes": destino["total_bytes"], "plano_id": "", "pode_importar": False}
+    proibidos = [a["entrada"], a["volume"], VOL_CONFIG]
+    if any(origem_cf == p.casefold() or origem_cf.startswith(p.casefold() + "/")
+           or p.casefold().startswith(origem_cf + "/") for p in proibidos):
+        raise HTTPException(409, "Origem e destino se sobrepõem ou incluem área de controle. Selecione somente o volume/pasta com as exportações Qlik.")
+    if partes[3].casefold().startswith(f"{PREFIXO}_demo_".casefold()):
+        raise HTTPException(409, "Arquivos da demonstração não podem ser copiados para desenvolvimento.")
+    try:
+        volume_origem = ciclo_vida.dados(w.volumes.read(name=".".join(partes[2:5])))
+        if not volume_origem.get("volume_id"):
+            raise HTTPException(409, "Não foi possível comprovar a identidade do volume de origem. Nenhum arquivo será copiado.")
+        identidade_origem = {"id": str(volume_origem["volume_id"]), "owner": volume_origem.get("owner")}
+        # listar_sdk trata diretórios inexistentes como vazios; aqui a pasta de origem
+        # deve existir de fato, por isso consultamos a raiz escolhida explicitamente.
+        list(w.files.list_directory_contents(origem))
+        for raiz in {origem, "/".join(partes[:5])}:
+            marcador = iso.ler_json_sdk(w.files, f"{raiz}/{iso.MARCADOR}")
+            registro = iso.ler_json_sdk(w.files, f"{raiz}/{ciclo_vida.REGISTRO}")
+            if (marcador or {}).get("modo") == "demo" or (registro or {}).get("modo") == "demo":
+                raise HTTPException(409, "A origem possui vínculo de demonstração. Nenhum arquivo será copiado.")
+        encontrados = iso.listar_sdk(w.files, origem)
+    except HTTPException:
+        raise
+    except NotFound as erro:
+        raise HTTPException(404, "Volume ou pasta de origem não encontrado. Confira catálogo, schema, volume e subpasta.") from erro
+    except Exception as erro:
+        raise HTTPException(403, "Não foi possível ler a origem. Solicite USE CATALOG, USE SCHEMA e READ VOLUME para o app. Nenhum acesso de escrita na origem é necessário.") from erro
+    _, destino = inspecionar_destino(a)
+    bloqueios, avisos = list(destino["bloqueios"]), []
+    arquivos, ignorados, vistos = [], [], set()
+    existentes = {f["caminho"] for f in destino["arquivos"]}
+    for f in encontrados:
+        try:
+            completo = iso.caminho_volume(origem + "/" + f["caminho"])
+        except ValueError as erro:
+            raise HTTPException(409, "Nome/caminho inválido na origem; nenhuma cópia será feita.") from erro
+        nome = PurePosixPath(f["caminho"]).name
+        pasta = _destino(nome)
+        if not pasta or nome.startswith("."):
+            ignorados.append(f["caminho"])
+            continue
+        if nome.casefold() in {n.casefold() for n in iso.SINAIS_DEMO}:
+            bloqueios.append("Nome reservado à demonstração encontrado: " + nome)
+        relativo = a["pastas"][pasta][len(a["entrada"]) + 1:] + "/" + nome
+        if relativo in existentes or relativo in vistos:
+            bloqueios.append("Nome já existente no destino ou duplicado na origem: " + relativo)
+        vistos.add(relativo)
+        arquivos.append({**f, "origem": completo, "destino": a["entrada"] + "/" + relativo})
+    total = sum(f["bytes"] for f in arquivos)
+    if total > LIMITE_COPIA_ENTRADA:
+        bloqueios.append("Cópia acima de 512 MB. Separe uma pasta menor; para QVDs maiores, use envio direto ao volume gerenciado exibido na Entrada.")
+    if not arquivos:
+        bloqueios.append("Nenhum arquivo reconhecido na origem. Use .qvs, .qvd, _medidas.json ou .csv; scripts .txt devem ser preparados como .qvs.")
+    if ignorados:
+        avisos.append("Há arquivos não suportados que não serão copiados. TXT, XLSX e ZIP na origem não são convertidos nem descompactados automaticamente.")
+    if not destino["preparado"]:
+        avisos.append("Crie/confira a área gerenciada antes de copiar; os arquivos da origem permanecem intactos.")
+    assinatura = hashlib.sha256(json.dumps({"origem": origem, "identidade_origem": identidade_origem, "config": cfg, "arquivos": encontrados,
+        "destino": destino, "plano": arquivos}, sort_keys=True).encode()).hexdigest()
+    return {"origem": origem, "destino": a["entrada"], "arquivos": arquivos, "ignorados": ignorados,
+            "bloqueios": bloqueios, "avisos": avisos, "total_bytes": total, "plano_id": assinatura,
+            "pode_importar": destino["preparado"] and not bloqueios}
+
+
+@app.post("/api/entrada/origem/previa")
+def previa_origem(d: OrigemArquivos):
+    return planejar_copia_entrada(d.origem)
+
+
+@app.post("/api/entrada/origem/importar")
+def copiar_entrada(request: Request, d: CopiaArquivos):
+    with TRAVA:
+        exigir_ocioso()
+        plano = planejar_copia_entrada(d.origem)
+        if not d.confirmado or d.plano_id != plano["plano_id"]:
+            raise HTTPException(409, "Confirme o inventário atual de origem/destino antes de copiar. Mudanças nos arquivos ou configuração exigem nova revisão.")
+        if not plano["pode_importar"]:
+            raise HTTPException(409, "Cópia bloqueada. " + " ".join(plano["bloqueios"] + plano["avisos"]))
+        pendentes, tamanho = [], 0
+        for f in plano["arquivos"]:
+            try:
+                resposta = w.files.download(f["origem"])
+                stream = resposta.contents
+                try:
+                    conteudo = stream.read(LIMITE_COPIA_ENTRADA - tamanho + 1)
+                finally:
+                    stream.close()
+            except Exception as erro:
+                raise HTTPException(503, "Falha ao ler a origem. Nenhum arquivo foi gravado; confira os acessos e refaça a revisão.") from erro
+            tamanho += len(conteudo)
+            if tamanho > LIMITE_COPIA_ENTRADA or len(conteudo) != f["bytes"]:
+                raise HTTPException(409, "O tamanho da origem mudou durante a leitura ou excedeu o limite. Nenhum arquivo foi gravado; refaça a revisão.")
+            pendentes.append((f["destino"], conteudo))
+        # Revalidar antes de qualquer escrita, inclusive colisões no destino.
+        if planejar_copia_entrada(d.origem)["plano_id"] != d.plano_id:
+            raise HTTPException(409, "Origem ou destino mudou durante a leitura. Nenhum arquivo foi gravado; refaça a revisão.")
+        gravados = []
+        try:
+            for caminho, conteudo in pendentes:
+                w.files.create_directory(caminho.rsplit("/", 1)[0])
+                w.files.upload(caminho, io.BytesIO(conteudo), overwrite=False)
+                gravados.append(caminho)
+        except Exception as erro:
+            raise HTTPException(503, {"mensagem": "Cópia interrompida. A origem foi preservada e nada foi sobrescrito. Confira o destino antes de tentar novamente; não há exclusão/rollback automático.",
+                                      "gravados": gravados}) from erro
+        registrar_evento(request, "app_entrada_copia", "Arquivos copiados da origem somente leitura para entrada gerenciada",
+                         detalhe={"origem": plano["origem"], "destino": plano["destino"], "gravados": gravados})
+        return {"gravados": gravados, "ignorados": plano["ignorados"],
+                "mensagem": "Arquivos copiados; a origem foi preservada. Revise e confirme a entrada antes de executar. Nenhuma tabela Bronze foi carregada."}
 
 
 # --------------------------------------------------------------------------- execução
@@ -586,6 +820,13 @@ def executar_conferido(request, e):
     passos = [p for p in (e.passos if e.passos is not None else PASSOS) if p in PASSOS]
     if not passos:
         raise HTTPException(400, "Selecione ao menos um passo válido.")
+    estrategia = cfg.get("ambiente", {}).get("estrategia_ingestao")
+    if a["modo"] == "cliente" and estrategia is not None and rel["total"] == 0:
+        raise HTTPException(409, "Entrada vazia. Envie ou copie os arquivos do Qlik e revise o pacote antes de executar.")
+    if a["modo"] == "cliente" and estrategia == "planejar" and any(p in passos for p in PASSOS[5:]):
+        raise HTTPException(409, "No planejamento de ingestão, execute somente 01, 03, 04 e 05. Publicação, semântica e paridade exigem origens carregadas e mapeadas no Bronze; upload de arquivos não faz essa ingestão.")
+    if a["modo"] == "cliente" and estrategia == "existente" and not cfg.get("ambiente", {}).get("schema_bronze"):
+        raise HTTPException(409, "Informe o catálogo e schema das tabelas já ingeridas. O catálogo dos arquivos não é o schema dos dados Bronze.")
     if a["modo"] == "cliente":
         passos = [p for p in passos if p != "02_simular_ambiente_qlik"]
     if not passos:
@@ -618,7 +859,17 @@ def preparar_conferido(request):
                                          "modo": a["modo"], "onda": cfg.get("ambiente", {}).get("onda") or "onda_1",
                                          "apenas_preparar": "true", "conferencia_entrada": "",
                                          "configuracao_execucao": json.dumps(cfg, ensure_ascii=False, sort_keys=True)})
-    return {"run_id": run.run_id, "mensagem": "Preparação solicitada. Nenhuma amostra ou dado fictício será gerado."}
+    return {"run_id": run.run_id, "mensagem": "Criação/conferência da área solicitada. Nenhuma amostra ou dado fictício será gerado."}
+
+
+@app.get("/api/entrada/preparacao/{run_id}")
+def estado_preparacao(run_id: int):
+    r = w.jobs.get_run(run_id)
+    if r.job_id != JOB_ID:
+        raise HTTPException(404, "Execução não pertence a esta instalação.")
+    resumo = _resumo_run(r)
+    resumo["finalizada"] = resumo["ciclo"] in ("TERMINATED", "SKIPPED", "INTERNAL_ERROR")
+    return resumo
 
 
 @app.get("/api/execucoes")

@@ -95,8 +95,8 @@ def resolver_ambiente(cfg, catalogo_instalacao, prefixo, modo=None):
             raise ValueError("Origem Bronze deve ser catalogo.schema.")
         for parte in bronze.split("."):
             identificador(parte, "Origem Bronze")
-        if v2 and bronze.split(".")[0].casefold() != cat_entrada.casefold():
-            raise ValueError("O schema de origem deve pertencer ao catálogo de entrada selecionado.")
+        # O catálogo das tabelas ingeridas é independente do catálogo dos arquivos.
+        # Schemas da demo continuam proibidos como fontes de desenvolvimento abaixo.
         if not v2 and demo and bronze.split(".")[0].casefold() == demo.casefold():
             raise ValueError("As origens de desenvolvimento não podem apontar para o catálogo da demo legada.")
     entrada_gerenciada = v2 and entrada == volume_entrada

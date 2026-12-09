@@ -23,6 +23,8 @@
 # COMMAND ----------
 
 # DBTITLE 1,O que pode ser publicado
+if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
+    raise ValueError("Ingestão apenas planejada: publicação bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 06.")
 _etapa = CTRL.etapa("06_publicar"); _etapa.__enter__()
 import json, os, re, shutil, time
 import qlik_conversor as qc

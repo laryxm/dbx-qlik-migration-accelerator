@@ -99,6 +99,14 @@ spark.createDataFrame(ingestao, "qvd STRING, tabela_origem STRING, tabela_bronze
 spark.sql(tags_sql("TABLE", f"{C}.conv_ingestao"))
 display(spark.table(f"{C}.conv_ingestao"))
 
+# Upload de insumos não equivale a carga de tabelas. A escolha explícita na Entrada
+# permite encerrar aqui, sem chamar o modelo, validar SQL em dados ausentes ou publicar.
+if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
+    CTRL.evento("05_conversao_ia", "Plano de ingestão gerado; nenhuma ingestão/conversão/publicação foi executada. "
+                "Revise origens, consultas, chaves e cursores; configure a carga e o mapeamento antes de continuar.")
+    _etapa.__exit__(None, None, None)
+    dbutils.notebook.exit("Somente plano de ingestão. Nenhuma chamada ao modelo ou carga Bronze foi executada.")
+
 # COMMAND ----------
 
 # MAGIC %md
