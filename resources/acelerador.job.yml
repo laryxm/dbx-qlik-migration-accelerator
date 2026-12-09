@@ -12,7 +12,7 @@ resources:
         - name: prefixo_schema
           default: ${var.prefixo_schema}
         - name: onda
-          default: onda_1
+          default: ""   # vazio = vale a onda salva no app (config/acelerador.json), senão a do acelerador.yml
         - name: modo
           default: ""
         - name: conferencia_entrada
