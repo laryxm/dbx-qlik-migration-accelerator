@@ -141,7 +141,27 @@ class Linhagem(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inclua também os scripts de extração/transformação"):
             self.montar()
         self.assertEqual(self.ctx["n_store"], 0)
+        self.assertEqual(self.ctx["n_leituras"], 1)
         self.assertFalse(self.spark.tabelas)
+
+    def test_sem_produtor_diferencia_analise_parcial_de_migracao_executavel(self):
+        self.script("Consumo: LOAD * FROM [Entrada.qvd] (qvd);", "App.qvs")
+        with self.assertRaises(ValueError) as erro:
+            self.montar()
+        mensagem = str(erro.exception)
+        for trecho in ("linhagem parcial", "não uma migração executável", "não possui modo de análise parcial",
+                       "Bronze", "não faz essa ingestão", "baseline de paridade"):
+            self.assertIn(trecho, mensagem)
+
+    def test_sem_leituras_alerta_sem_atribuir_causa_aos_produtores_ausentes(self):
+        self.script("// exportação sem load script\n", "App.qvs")
+        saida = io.StringIO()
+        with redirect_stdout(saida):
+            exec(compile(next(c for c in CODIGO.split("# COMMAND ----------")
+                              if "# DBTITLE 1,Ler scripts e cabeçalhos\n" in c), str(NOTEBOOK), "exec"), self.ctx)
+        self.assertEqual(self.ctx["n_leituras"], 0)
+        self.assertIn("não é explicado apenas pela ausência dos scripts produtores", saida.getvalue())
+        self.assertIn("LOAD ... FROM ... (qvd)", saida.getvalue())
 
     def test_script_sem_comandos_reconhecidos_tem_diagnostico(self):
         self.script("// exportação sem load script\n")

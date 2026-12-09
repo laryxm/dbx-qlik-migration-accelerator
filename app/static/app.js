@@ -132,7 +132,7 @@ const ENTRADAS = [
     o: "Lista de todos os arquivos QVD do ambiente Qlik, só com metadados.",
     como: "Exportação da lista de arquivos de dados do Qlik (Qlik Cloud ou QMC) ou listagem das pastas de QVD. Colunas: <code>nome, espaco, linhas, tamanho_bytes, atualizado_em</code>." },
   { k: "scripts", n: "Load scripts", f: "*.qvs", ob: "Sim", usa: "Linhagem e conversão (04 e 05)",
-    o: "Um arquivo por app ou QVW, com o script de carga completo (extração, transformação e app).",
+    o: "O script do app e os scripts que gravam, por STORE, cada QVD usado pelo painel, até as origens. Somente scripts de consumo permitem no máximo linhagem parcial.",
     como: "Copiar do editor de carga de dados de cada app (ou do LoadScript do QVW) e salvar como <code>NomeDoApp.qvs</code>. O nome do arquivo identifica o script." },
   { k: "qvd", n: "QVDs ou só os cabeçalhos", f: "*.qvd", ob: "Sim", usa: "Linhagem, contagem e paridade (04, 05 e 08)",
     o: "O cabeçalho XML de cada QVD gerado pelos scripts: campos, número de linhas e de onde veio.",
@@ -452,7 +452,7 @@ async function pgEntrada(el) {
     try {
       await salvar(); const r=await api("/api/entrada/conferir",{method:"POST",body:"{}"});
       if(numero!==revisao)return;
-      $("#conferencia-entrada",el).innerHTML=cartao("3. Confira antes de executar",`<p><b>${esc(r.ambiente.modo_rotulo)}</b> · ${fmt(r.total)} arquivo(s) encontrados.</p>`+
+      $("#conferencia-entrada",el).innerHTML=cartao("3. Confira antes de executar",`<p><b>${esc(r.ambiente.modo_rotulo)}</b> · ${fmt(r.total)} arquivo(s) encontrados.</p><p class="d">Esta lista confere destino e arquivos; não comprova que a cadeia de scripts está completa nem que o Bronze foi carregado. A etapa 04 informa se faltam produtores.</p>`+
         tabela(r.arquivos,[{t:"Arquivo",k:"caminho"},{t:"Bytes",k:"bytes",num:1},{t:"Modificado",k:"modificado",f:dataHora}],{vazio:"Nenhum arquivo na entrada. No desenvolvimento, prepare a estrutura e envie o pacote. Na demo, a amostra só será gerada quando você executar."})+
         r.avisos.map(x=>explica("ATENÇÃO",esc(x),"laranja")).join("")+r.bloqueios.map(x=>explica("EXECUÇÃO BLOQUEADA",esc(x),"laranja")).join("")+
         (r.ok?'<label class="check"><input type="checkbox" id="confirmar-entrada"><span>Conferi o modo, os destinos e a lista de arquivos. Confirmo esta entrada para a execução.</span></label><a class="botao" href="#executar">Continuar para execução</a>':""));

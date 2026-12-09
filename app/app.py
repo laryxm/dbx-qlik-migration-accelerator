@@ -422,7 +422,7 @@ def coleta():
     validacoes = [
         {"item": "Inventário de QVDs (.csv)", "ok": any(a["nome"].lower().endswith(".csv") for a in arquivos["inventario"]),
          "dica": "Colunas: nome, espaco, linhas, tamanho_bytes, atualizado_em. Lista de arquivos de dados exportada do Qlik (Qlik Cloud ou QMC)."},
-        {"item": "Load scripts (.qvs)", "ok": bool(scripts), "dica": f"{len(scripts)} script(s). Exporte com qlik-cli ou copie o LoadScript de cada app/QVW."},
+        {"item": "Load scripts (.qvs)", "ok": bool(scripts), "dica": f"{len(scripts)} script(s). Inclua o app e os scripts que gravam os QVDs usados pelo painel; só consumo permite no máximo linhagem parcial."},
         {"item": "Cabeçalhos ou QVDs (.qvd)", "ok": bool(qvds), "dica": f"{len(qvds)} arquivo(s). Só o cabeçalho XML já basta para linhagem e contagem; o QVD completo é usado como baseline da paridade."},
         {"item": "Medidas mestras dos apps (_medidas.json)", "ok": bool(medidas), "dica": f"{len(medidas)} app(s). Necessário para metric views e paridade N4."},
     ]

@@ -106,6 +106,14 @@ Não é preciso exportar todos os QVDs:
 
 Os QVDs de extração não precisam vir completos, porque os dados de origem chegam pelo Lakeflow Connect, direto do banco. O formato do arquivo de medidas está em `src/qlik_amostra/apps/`.
 
+Pacote mínimo para um painel:
+
+- **Análise da linhagem:** script do app e scripts de extração/transformação que gravam cada QVD usado pelo painel, até as origens; cabeçalhos íntegros dos QVDs envolvidos.
+- **Execução das transformações:** os mesmos scripts e as tabelas de origem ingeridas no Bronze. Enviar QVDs ao volume não carrega o Bronze.
+- **Paridade:** QVDs completos ou exports dos resultados que serão comparados, como baseline.
+
+Somente scripts de consumo e QVDs finais permitem, no máximo, uma linhagem parcial do material disponível. O fluxo atual interrompe a etapa 04 sem produtores reconhecidos; não há modo separado de análise parcial e o acelerador não infere produtores, fontes, fatos ou SQL ausentes.
+
 ### O que configurar no app
 
 Na aba **1 · Entrada de dados**:

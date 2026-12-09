@@ -32,11 +32,20 @@ for f in sorted(os.listdir(DIR_QVD)):
 for nome, a in analises.items():
     print(f"{nome:30s} papel={a['papel']:9s} score={a['score']:5} classe={a['classe']:6s} produz={len(a['qvds_produzidos'])} lê={len(a['qvds_lidos'])}")
 n_store = sum(st["tipo"] == "STORE" for a in analises.values() for st in a["statements"])
-print(f"\nEntrada: {DIR_SCRIPTS} · {len(analises)} scripts .qvs · {n_store} STORE reconhecidos · {len(headers)} cabeçalhos de QVD lidos")
+n_leituras = sum(len(a["qvds_lidos"]) for a in analises.values())
+print(f"\nEntrada: {DIR_SCRIPTS} · {len(analises)} scripts .qvs · {n_store} STORE reconhecidos · {n_leituras} leituras de QVD reconhecidas · {len(headers)} cabeçalhos de QVD lidos")
 if not analises:
     raise ValueError(
         f"Nenhum script .qvs encontrado em {DIR_SCRIPTS}. Confira a pasta selecionada e envie os load scripts "
-        "exportados do Qlik. Cabeçalhos, QVDs completos e arquivos .qvf não substituem os scripts."
+        "do app e da cadeia de extração/transformação necessária ao painel. Cabeçalhos, QVDs completos "
+        "e arquivos .qvf não substituem os scripts."
+    )
+if not n_leituras:
+    print(
+        "ATENÇÃO: nenhuma leitura de QVD foi reconhecida. Isso não significa que os QVDs estejam vazios "
+        "e não é explicado apenas pela ausência dos scripts produtores. Se os scripts contêm "
+        "LOAD ... FROM ... (qvd), confira o trecho original e o reconhecimento pelo parser; "
+        "scripts de extração direta podem não ler QVDs."
     )
 
 # COMMAND ----------
@@ -86,8 +95,14 @@ if not produtor:
     raise ValueError(
         f"Nenhum QVD produzido foi identificado nos {len(analises)} scripts .qvs de {DIR_SCRIPTS}. "
         "Se enviou somente o script de consumo do app, inclua também os scripts de extração/transformação "
-        "que gravam os QVDs (STORE ... INTO ...). Se esses comandos já existem, confira se o parser os reconheceu "
-        "no resumo acima. Substituir um cabeçalho por um QVD completo não resolve a ausência desse mapeamento."
+        "que gravam os QVDs (STORE ... INTO ...) e suas dependências até as origens. Se esses comandos já "
+        "existem, confira se o parser os reconheceu no resumo acima. Com apenas scripts de consumo e QVDs "
+        "finais, há no máximo linhagem parcial do material disponível, não uma migração executável. "
+        "Este fluxo não possui modo de análise parcial: a etapa foi interrompida antes de sobrescrever "
+        "os metadados de linhagem. Scripts da cadeia e cabeçalhos íntegros bastam para a análise; substituir "
+        "um cabeçalho por um QVD completo não resolve a ausência desse mapeamento. Para executar as "
+        "transformações, as origens precisam estar ingeridas no Bronze; o upload de QVDs no volume não "
+        "faz essa ingestão. QVDs completos dos resultados comparados servem como baseline de paridade."
     )
 
 consumidores = {}
