@@ -21,6 +21,8 @@ dbutils.library.restartPython()
 # COMMAND ----------
 
 # DBTITLE 1,Baseline: QVD para Delta
+if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
+    raise ValueError("Ingestão apenas planejada: paridade bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 08.")
 _etapa = CTRL.etapa("08_paridade"); _etapa.__enter__()
 import pandas as pd, os, json
 from pyqvd import QvdTable

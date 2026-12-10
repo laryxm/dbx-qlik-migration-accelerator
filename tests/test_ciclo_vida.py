@@ -132,10 +132,11 @@ class ResolverV2(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gerenciado"):
             iso.resolver_ambiente(cfg, "controle", "qlik")
 
-    def test_schema_origem_e_catalogo_entrada_precisam_corresponder(self):
-        cfg = config(); cfg["isolamento"].update(versao_interface=2, catalogo_entrada="origens")
-        with self.assertRaisesRegex(ValueError, "catálogo de entrada"):
-            iso.resolver_ambiente(cfg, "controle", "qlik")
+    def test_catalogo_das_tabelas_e_independente_dos_arquivos(self):
+        cfg = config(); cfg["isolamento"].update(versao_interface=2, catalogo_entrada="arquivos")
+        a = iso.resolver_ambiente(cfg, "controle", "qlik")
+        self.assertEqual(a["bronze"], "dados_reais.erp")
+        self.assertTrue(a["entrada"].startswith("/Volumes/arquivos/"))
 
 
 class CicloVida(unittest.TestCase):

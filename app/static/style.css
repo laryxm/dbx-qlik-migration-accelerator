@@ -193,6 +193,7 @@ input[type=text], input[type=number], textarea, select { min-width: 0; max-width
 .modo-entrada span { min-width: 0; }
 .modo-entrada b { display: block; color: var(--navy); margin-bottom: 6px; font-size: 15px; }
 .modo-entrada small { display: block; line-height: 1.55; color: var(--cinza); }
+.modo-entrada small b { display: inline; font-size: inherit; margin: 0; }
 .modo-entrada.selecionado { border-color: var(--teal); background: var(--fundo); }
 .opcoes-entrada { padding-block: 16px; }
 #entrada-resumo { margin-block: 18px; }
@@ -202,3 +203,20 @@ input[type=text], input[type=number], textarea, select { min-width: 0; max-width
 .dialogo-limpeza h2 { margin-top: 0; color: var(--navy); }
 .dialogo-limpeza table { margin-block: 16px; }
 @media (max-width: 760px) { .modos-entrada { grid-template-columns: minmax(0, 1fr); } .dialogo-limpeza { padding: 16px; } }
+
+/* Entrada V3: destino gerenciado, área de arquivos e conferência final */
+#entrada-destinos h4 { margin: 18px 0 8px; color: var(--navy); font-size: 14px; }
+.modo-entrada:focus-within { outline: 3px solid var(--teal); outline-offset: 2px; }
+dl.destino { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 10px; }
+dl.destino dt { font-weight: 700; color: var(--navy); }
+dl.destino dd { margin: 0; overflow-wrap: anywhere; }
+.zona.desabilitada { cursor: not-allowed; opacity: .6; background: var(--fundo); pointer-events: none; }
+.zona[role=button]:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+@media (max-width: 400px) {
+  dl.destino { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  dl.destino dd { margin-bottom: 8px; }
+  .modo-entrada { padding: 12px; }
+  .acoes > button, .acoes > .botao, #entrada-destinos .botao { width: 100%; text-align: center; }
+  .cartao { padding: 12px; }
+  .zona { padding: 18px; }
+}

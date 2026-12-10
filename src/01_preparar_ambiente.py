@@ -90,8 +90,12 @@ with CTRL.etapa("01_permissoes_app"):
                         f"GRANT USE SCHEMA, SELECT, MODIFY ON SCHEMA {C} TO `{sp}`",
                         f"GRANT READ VOLUME, WRITE VOLUME ON VOLUME {C}.arquivos TO `{sp}`"]
             comandos += [f"GRANT USE SCHEMA, SELECT ON SCHEMA {CATALOG}.{s_} TO `{sp}`" for s_ in (SCH_SILVER, SCH_GOLD, SCH_SANDBOX)]
-            comandos += [f"GRANT USE CATALOG ON CATALOG {CAT_BRONZE} TO `{sp}`"] if CAT_BRONZE != CATALOG else []
-            comandos += [f"GRANT USE SCHEMA, SELECT ON SCHEMA {BRONZE_FQN} TO `{sp}`"]
+            # Continuar na Entrada prepara a área de arquivos, sem ampliar acessos
+            # às tabelas de origem de terceiros. Acesso externo fica para a execução
+            # explicitamente confirmada (ou para concessão prévia pelo administrador).
+            if not APENAS_PREPARAR or BRONZE_FQN == f"{CATALOG}.{SCH_BRONZE}":
+                comandos += [f"GRANT USE CATALOG ON CATALOG {CAT_BRONZE} TO `{sp}`"] if CAT_BRONZE != CATALOG else []
+                comandos += [f"GRANT USE SCHEMA, SELECT ON SCHEMA {BRONZE_FQN} TO `{sp}`"]
             if AMBIENTE_ISOLADO.get("entrada_gerenciada"):
                 comandos += [f"GRANT USE CATALOG ON CATALOG {cat_entrada} TO `{sp}`",
                              f"GRANT USE SCHEMA ON SCHEMA {cat_entrada}.{sch_entrada} TO `{sp}`",

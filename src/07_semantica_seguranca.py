@@ -13,6 +13,8 @@
 # COMMAND ----------
 
 # DBTITLE 1,Contexto
+if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
+    raise ValueError("Ingestão apenas planejada: semântica bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 07.")
 _etapa = CTRL.etapa("07_semantica_seguranca"); _etapa.__enter__()
 import json, time, re, os, html
 import qlik_conversor as qc
