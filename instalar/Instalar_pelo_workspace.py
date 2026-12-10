@@ -84,7 +84,7 @@ spec = dict(
     name=NOME_JOB, tasks=tarefas, max_concurrent_runs=1, tags={"gerado_por": "dbx-qlik-migration-accelerator"},
     description=f"Acelerador de migração Qlik para Databricks. Use pelo app {APP_NOME}.",
     parameters=[jobs.JobParameterDefinition(name=k, default=v) for k, v in {
-        "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "onda_1", "modo": "",
+        "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "", "modo": "",
         "conferencia_entrada": "", "configuracao_execucao": "", "apenas_preparar": "false", "modelo": MODELO,
         "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
 existente = list(w.jobs.list(name=NOME_JOB))

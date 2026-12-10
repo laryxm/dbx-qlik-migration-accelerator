@@ -155,14 +155,32 @@ def ordem_dependencia(objetos):
     return [por_nome[n] for n in ordem]
 
 
-def chamar_modelo(endpoint, mensagens, max_tokens=16000, temperature=None, timeout=900):
+def chamar_modelo(endpoint, mensagens, max_tokens=16000, temperature=None, timeout=1800):
     """Compatível com a v1: devolve só o texto."""
     return chamar_modelo_detalhado(endpoint, mensagens, max_tokens, temperature, timeout)["texto"]
 
 
-def chave_cache(endpoint, mensagens):
+def chave_cache(endpoint, mensagens, max_tokens=None, pensamento=None):
     import hashlib
-    return hashlib.sha256(json.dumps([endpoint, mensagens], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    # A configuração de geração faz parte da identidade. O namespace v2 também
+    # deixa de reutilizar respostas antigas potencialmente truncadas.
+    pedido = {"versao": 2, "endpoint": endpoint, "mensagens": mensagens,
+              "max_tokens": max_tokens, "pensamento": pensamento}
+    return hashlib.sha256(json.dumps(pedido, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def resposta_cache_valida(texto):
+    """Cache da conversão só aceita o contrato JSON consumido pelo passo 05."""
+    if not isinstance(texto, str) or not texto.strip():
+        return False
+    try:
+        saida = extrair_json(texto)
+    except (ValueError, TypeError):
+        return False
+    objetos = saida.get("objetos") if isinstance(saida, dict) else None
+    return bool(isinstance(objetos, list) and objetos and all(
+        isinstance(o, dict) and isinstance(o.get("nome"), str) and o["nome"].strip()
+        and isinstance(o.get("sql"), str) and o["sql"].strip() for o in objetos))
 
 
 def chamar_modelo_detalhado(endpoint, mensagens, max_tokens=16000, temperature=None, timeout=1800, rotulo="conversao"):
@@ -220,7 +238,7 @@ def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
 
 
 def nota_confianca(status, tentativas, n_alertas_script, n_premissas, violacoes_expectativa, classe_script,
-                   eh_referencia=False):
+                   eh_referencia=False, sem_baseline=False):
     """Nota de 0 a 100 que decide se a conversão segue sozinha ou vai para revisão humana.
     Devolve (nota, motivos). Os motivos aparecem no app para o revisor saber onde olhar.
 
@@ -230,6 +248,9 @@ def nota_confianca(status, tentativas, n_alertas_script, n_premissas, violacoes_
     if status != "ok":
         return 0.0, [f"validação automática falhou: {status}"]
     nota, motivos = 100.0, []
+    if sem_baseline:
+        nota = 84.0
+        motivos.append("sem cabeçalho de referência: contrato/contagem não comprovados; revisão humana obrigatória (teto 84)")
     if tentativas > 1:
         nota -= 15 * (tentativas - 1)
         motivos.append(f"precisou de {tentativas - 1} rodada(s) de correção (-{15 * (tentativas - 1)})")
