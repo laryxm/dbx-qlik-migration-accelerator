@@ -69,7 +69,7 @@ class SparkSimulado:
                     assert isinstance(valor, list), (nome, valor)
                     assert all(v is None or isinstance(v, str) for v in valor), (nome, valor)
                 else:
-                    esperado = {"STRING": str, "INT": int, "BIGINT": int, "DOUBLE": float}[tipo]
+                    esperado = {"STRING": str, "INT": int, "BIGINT": int, "DOUBLE": float, "BOOLEAN": bool}[tipo]
                     assert isinstance(valor, esperado), (nome, valor, tipo)
         return Quadro(self, linhas, schema)
 
@@ -231,6 +231,34 @@ class Linhagem(unittest.TestCase):
         self.assertTrue(chamadas)
         for chamada in chamadas:
             self.assertTrue(len(chamada.args) > 1 or any(k.arg == "schema" for k in chamada.keywords))
+
+    def test_consumidor_e_header_apontam_para_a_versao_final(self):
+        self.script('T: LOAD ID FROM [A.qvd] (qvd); STORE T INTO [Saida.qvd]; DROP TABLE T; T: LOAD ID, VALOR FROM [B.qvd] (qvd); STORE T INTO [Saida.qvd];', 'Gerador.qvs')
+        self.script('App: LOAD ID, VALOR FROM [Saida.qvd] (qvd);', 'App.qvs')
+        (self.pasta/'qvds/Saida.qvd').write_text('<QvdTableHeader><TableName>Saida</TableName><NoOfRecords>5</NoOfRecords><Fields><QvdFieldHeader><FieldName>ID</FieldName></QvdFieldHeader><QvdFieldHeader><FieldName>VALOR</FieldName></QvdFieldHeader></Fields></QvdTableHeader>')
+        self.montar()
+        rows={r['qvd']:r for r in self.spark.table('ficticio.ctrl.lin_qvd').linhas}
+        self.assertFalse(rows['Saida.qvd']['versao_final'])
+        self.assertIsNone(rows['Saida.qvd']['registros_header'])
+        self.assertTrue(rows['Saida__v2.qvd']['versao_final'])
+        self.assertEqual(rows['Saida__v2.qvd']['qvd_fisico'],'Saida.qvd')
+        self.assertEqual(rows['Saida__v2.qvd']['registros_header'],5)
+        arestas=self.spark.table('ficticio.ctrl.lin_aresta').linhas
+        self.assertTrue(any(r['origem']=='Saida__v2.qvd' and r['destino']=='App' for r in arestas))
+        self.assertTrue(all(r['qvd']=='Saida__v2.qvd' for r in self.spark.table('ficticio.ctrl.qvd_campo').linhas))
+
+    def test_medida_com_campo_qualificado_preserva_origem(self):
+        self.script('T: LOAD [ID.PARADA] FROM [Entrada.qvd] (qvd); STORE T INTO [Saida.qvd];', 'Gerador.qvs')
+        self.script('App: LOAD [ID.PARADA] FROM [Saida.qvd] (qvd);', 'App.qvs')
+        for name in ('Entrada','Saida'):
+            (self.pasta/f'qvds/{name}.qvd').write_text(f'<QvdTableHeader><TableName>{name}</TableName><NoOfRecords>1</NoOfRecords><Fields><QvdFieldHeader><FieldName>ID.PARADA</FieldName></QvdFieldHeader></Fields></QvdTableHeader>')
+        (self.pasta/'apps/App_medidas.json').write_text('{"app":"App","medidas_mestras":[{"qId":"m1","title":"Contagem","expression":"Count([ID.PARADA])"}]}')
+        self.montar()
+        celula('Linhagem por campo, do QVD de modelo até a coluna de origem',self.ctx)
+        celula('Linhagem de cada medida mestra até o Oracle',self.ctx)
+        rows=self.spark.table('ficticio.ctrl.lin_medida').linhas
+        self.assertEqual(rows[0]['campo_qlik'],'ID.PARADA')
+        self.assertEqual(rows[0]['qvd_app'],'Saida.qvd')
 
     def test_scripts_ficticios_do_repositorio_continuam_mapeados(self):
         for origem in (ROOT / "src/qlik_amostra/scripts").glob("*.qvs"):
