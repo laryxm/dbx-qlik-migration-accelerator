@@ -30,11 +30,16 @@ from pyspark.sql import functions as F, Row
 import qlik_parser as qp
 
 TOL_REL, TOL_ABS = PAR["tolerancia_relativa"], PAR["tolerancia_absoluta"]
+# IDs de versões intermediárias não são arquivos físicos exportáveis. Só a versão
+# final pode usar o QVD original como baseline. Mantém leitura de controles legados.
+_colunas_lin = set(spark.table(f"{C}.lin_qvd").columns)
+_arquivo_qvd = "coalesce(q.qvd_fisico, q.qvd)" if "qvd_fisico" in _colunas_lin else "q.qvd"
+_versao_final = "coalesce(q.versao_final, true)" if "versao_final" in _colunas_lin else "true"
 alvos = [r.asDict() for r in spark.sql(f"""
-    SELECT q.qvd, q.objeto_destino FROM {C}.lin_qvd q
+    SELECT q.qvd, {_arquivo_qvd} AS qvd_fisico, q.objeto_destino FROM {C}.lin_qvd q
     JOIN {C}.conv_objeto c ON c.origem_qvd = q.qvd AND c.status = 'ok'
     JOIN {C}.unidade_status u ON u.tipo = 'objeto' AND u.unidade = c.nome AND u.estado IN ('publicado', 'paridade_ok', 'paridade_divergente')
-    WHERE q.camada_destino IN ('silver', 'gold')""").collect()]
+    WHERE q.camada_destino IN ('silver', 'gold') AND {_versao_final}""").collect()]
 print(f"{len(alvos)} objeto(s) publicados para testar")
 if not alvos and not spark.catalog.tableExists(f"{C}.sem_medida"):
     CTRL.evento("08_paridade", "nada publicado para comparar com o Qlik ainda", nivel="aviso")
@@ -42,7 +47,7 @@ if not alvos and not spark.catalog.tableExists(f"{C}.sem_medida"):
     dbutils.notebook.exit("nada publicado")
 
 for a in alvos:
-    pdf = QvdTable.from_qvd(f"{DIR_QVD}/{a['qvd']}").to_pandas()
+    pdf = QvdTable.from_qvd(f"{DIR_QVD}/{a.get('qvd_fisico') or a['qvd']}").to_pandas()
     pdf.columns = [qp.nome_campo(c) for c in pdf.columns]
     for c in pdf.columns:
         if pdf[c].dtype == object or str(pdf[c].dtype).startswith("str"):

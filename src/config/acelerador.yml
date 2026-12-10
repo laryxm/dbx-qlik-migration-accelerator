@@ -39,7 +39,8 @@ entrada:
 
 ia:
   endpoint: databricks-claude-sonnet-5-5
-  max_tokens: 16000
+  max_tokens: 64000               # scripts grandes (QDF) geram respostas longas; 16000 cortava a resposta
+  pensamento: null                # modo de raciocínio do endpoint (null = padrão; between_tools = sem raciocínio fora de ferramentas)
   tentativas: 2                    # 1 geração + rodadas de correção automática
   usar_cache: true                 # reaproveita resposta quando script e contexto não mudaram
   experimento_mlflow: null         # null = /Users/<dono>/qlik_acelerador_<prefixo>

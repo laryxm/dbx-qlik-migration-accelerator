@@ -45,6 +45,8 @@ def liberado(o):
         return False, f"rejeitado por {h[2]}: {h[1]}"
     if h and h[0] == "aprovar" and h[3] == o["sql_hash"]:
         return True, f"aprovado por {h[2]}"
+    if o.get("sem_baseline"):
+        return False, "sem cabeçalho de referência: exige aprovação humana vinculada ao hash do SQL"
     if o["status_revisao"] == "auto_aprovado":
         return True, f"nota {o['nota']:.0f} ≥ {REV['nota_minima_auto']}"
     return False, "aguardando revisão humana"

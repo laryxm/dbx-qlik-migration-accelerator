@@ -29,6 +29,10 @@ for f in sorted(os.listdir(DIR_QVD)):
     if f.lower().endswith(".qvd"):
         headers[f] = qp.parse_qvd_header(f"{DIR_QVD}/{f}")
 
+# O nome físico visto por outro script representa a última gravação. Versões
+# internas mantêm seus IDs, sem receber o cabeçalho físico final por engano.
+analises, headers = qp.vincular_versoes(analises, headers)
+
 for nome, a in analises.items():
     print(f"{nome:30s} papel={a['papel']:9s} score={a['score']:5} classe={a['classe']:6s} produz={len(a['qvds_produzidos'])} lê={len(a['qvds_lidos'])}")
 n_store = sum(st["tipo"] == "STORE" for a in analises.values() for st in a["statements"])
@@ -67,7 +71,7 @@ from pyspark.sql import Row
 # Tipos explícitos também quando não há alertas, campos opcionais ou elementos nos arrays.
 # Inferir esses tipos a partir dos dados quebra com EMPTY_SCHEMA/CANNOT_DETERMINE_TYPE.
 SCHEMAS_LINHAGEM = {
-    "lin_qvd": "qvd STRING, script_produtor STRING, papel_script STRING, camada_destino STRING, objeto_destino STRING, profundidade INT, fontes ARRAY<STRING>, campos_script ARRAY<STRING>, consumido_por ARRAY<STRING>, registros_header BIGINT, lineage_header ARRAY<STRING>",
+    "lin_qvd": "qvd STRING, script_produtor STRING, papel_script STRING, camada_destino STRING, objeto_destino STRING, profundidade INT, fontes ARRAY<STRING>, campos_script ARRAY<STRING>, consumido_por ARRAY<STRING>, registros_header BIGINT, lineage_header ARRAY<STRING>, qvd_fisico STRING, versao_final BOOLEAN",
     "lin_aresta": "origem STRING, tipo_origem STRING, destino STRING, tipo_destino STRING, script STRING",
     "lin_script": "script STRING, papel STRING, linhas INT, score DOUBLE, classe STRING, construcoes STRING, qvds_produzidos ARRAY<STRING>, qvds_lidos ARRAY<STRING>, alertas ARRAY<STRING>",
     "lin_statement": "script STRING, ordem INT, tipo STRING, tabela STRING, prefixo STRING, origem_tipo STRING, origem STRING, construcoes ARRAY<STRING>, texto STRING",
@@ -142,7 +146,8 @@ for qvd, (script, papel, p) in produtor.items():
         qvd=qvd, script_produtor=script, papel_script=papel, camada_destino=camada, objeto_destino=objeto,
         profundidade=profundidade(qvd), fontes=[f"{f[0]}:{f[1]}" for f in p["fontes"]],
         campos_script=p["campos"], consumido_por=sorted(consumidores.get(qvd, [])),
-        registros_header=h.get("registros"), lineage_header=h.get("lineage", [])))
+        registros_header=h.get("registros"), lineage_header=h.get("lineage", []),
+        qvd_fisico=p.get("qvd_fisico", qvd), versao_final=p.get("versao_final", True)))
     for f in p["fontes"]:
         arestas.append(Row(origem=f[1], tipo_origem=f[0], destino=qvd, tipo_destino="QVD", script=script))
 for a in analises.values():
@@ -294,7 +299,7 @@ for f in app_json:
             for c in (explicitos or [h["campo"] for h in headers[st["origem"]]["campos"]]):
                 campo_qvd.setdefault(c, []).append(st["origem"])
     for m in app["medidas_mestras"]:
-        for campo in qp.refs_campos(m["expression"]):
+        for campo in qp.refs_campos(m["expression"], qualificados=True):
             for qvd in campo_qvd.get(campo, [None]):
                 for r in (resolver_campo(qvd, campo) if qvd else [{"tabela_origem": None, "coluna_origem": None, "caminho": [campo], "transformacoes": [], "scripts": []}]):
                     lin_medida.append(Row(app=app["app"], qId=m["qId"], medida_qlik=m["title"], expressao_qlik=m["expression"],

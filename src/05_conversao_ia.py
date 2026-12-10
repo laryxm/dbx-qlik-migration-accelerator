@@ -32,6 +32,7 @@ _etapa = CTRL.etapa("05_conversao_ia"); _etapa.__enter__()
 import json, re, time, os, hashlib
 import qlik_parser as qp
 import qlik_conversor as qc
+qc.PENSAMENTO = IA.get("pensamento")
 from pyspark.sql import Row, functions as F
 
 lin_qvd = [r.asDict() for r in spark.table(f"{C}.lin_qvd").collect()]
@@ -120,12 +121,16 @@ CATALOGOS_PROIBIDOS = {CATALOG, CAT_BRONZE}
 
 def chamar_llm(mensagens):
     """Devolve (texto, tokens_entrada, tokens_saida, segundos, veio_do_cache)."""
-    chave = qc.chave_cache(LLM_ENDPOINT, mensagens)
+    chave = qc.chave_cache(LLM_ENDPOINT, mensagens, max_tokens=IA["max_tokens"], pensamento=IA.get("pensamento"))
     if IA["usar_cache"]:
-        hit = spark.sql(f"SELECT resposta, tokens_entrada, tokens_saida FROM {C}.conv_cache WHERE chave = '{chave}' LIMIT 1").collect()
-        if hit:
-            return hit[0].resposta, int(hit[0].tokens_entrada or 0), int(hit[0].tokens_saida or 0), 0.0, True
+        hit = spark.sql(f"SELECT resposta, tokens_entrada, tokens_saida FROM {C}.conv_cache WHERE chave = '{chave}' "
+                        "AND coalesce(length(resposta), 0) > 0 ORDER BY ts DESC LIMIT 10").collect()
+        for candidato in hit:
+            if qc.resposta_cache_valida(candidato.resposta):
+                return candidato.resposta, int(candidato.tokens_entrada or 0), int(candidato.tokens_saida or 0), 0.0, True
     r = qc.chamar_modelo_detalhado(LLM_ENDPOINT, mensagens, max_tokens=IA["max_tokens"], rotulo="conversao_script")
+    if r.get("cortada") or not qc.resposta_cache_valida(r["texto"]):   # não persistir respostas vazias, truncadas ou fora do contrato
+        return r["texto"], r["tokens_entrada"], r["tokens_saida"], r["segundos"], False
     spark.createDataFrame([(chave, LLM_ENDPOINT, r["texto"], r["tokens_entrada"], r["tokens_saida"])],
                           "chave STRING, endpoint STRING, resposta STRING, tokens_entrada BIGINT, tokens_saida BIGINT") \
          .selectExpr("*", "current_timestamp() AS ts").write.mode("append").saveAsTable(f"{C}.conv_cache")
@@ -146,7 +151,7 @@ def validar(obj, esperado, parametros, objetos_validos):
         return "nao_compila", [str(e).split("\n")[0][:600]], None
     cols = [f.name for f in spark.table(f"{CATALOG}.{SCH_SANDBOX}.{obj['nome']}").schema.fields]
     n = None
-    if esperado:
+    if esperado and not esperado.get("sem_header"):
         faltando = [c for _, c in esperado["campos"] if c not in cols]
         sobrando = [c for c in cols if c not in {c2 for _, c2 in esperado["campos"]}]
         if faltando or sobrando:
@@ -189,7 +194,13 @@ for script in scripts_transform:
     texto = open(f"{DIR_SCRIPTS}/{script}.qvs", encoding="utf-8").read()
     destinos = [{"qvd": q["qvd"], "nome": q["objeto_destino"].split(".")[-1], "camada": q["camada_destino"]}
                 for q in lin_qvd if q["script_produtor"] == script]
-    esperados = {d["nome"]: campos_qvd[d["qvd"]] for d in destinos}
+    destinos_por_nome = {d["nome"]: d for d in destinos}
+    # sem cabeçalho do QVD (só scripts): as colunas declaradas no script vão ao prompt como referência,
+    # mas não viram contrato de validação (o parser não enxerga renomes em tempo de execução, como Qualify)
+    esperados = {d["nome"]: campos_qvd.get(d["qvd"]) or
+                 {"campos": [(c, qp.nome_campo(c)) for c in (mapa_qvd[d["qvd"]].get("campos_script") or []) if c != "*"],
+                  "registros": None, "sem_header": True}
+                 for d in destinos}
     lidos = lin_script[script]["qvds_lidos"]
     existentes = {q: ref_objeto(mapa_qvd[q]) for q in lidos if q in mapa_qvd and mapa_qvd[q]["script_produtor"] != script}
     tabelas_bronze = {mapa_qvd[q]["objeto_destino"].split(".")[-1] for q in lidos
@@ -220,6 +231,9 @@ for script in scripts_transform:
         validos = set(todos_objetos) | {o["nome"] for o in objetos}
         resultados = []
         for o in objetos:
+            # A origem do destino vem da linhagem, não de um campo opcional da IA.
+            if o["nome"] in destinos_por_nome:
+                o["origem_qvd"] = destinos_por_nome[o["nome"]]["qvd"]
             esperado = esperados.get(o["nome"]) if o.get("origem_qvd") else None
             status, msgs, n = validar(o, esperado, params, validos)
             resultados.append((o, status, msgs, n))
@@ -247,8 +261,11 @@ for script in scripts_transform:
                 objeto=script, tipo_objeto="script", detalhe={"falhas": [f[:2] for f in falhas]})
     for o, status, msgs, n in resultados:
         violacoes = sum(int(e.get("violacoes_sandbox") or 0) for e in o.get("expectativas", []))
+        esperado = esperados.get(o["nome"])
+        o["sem_baseline"] = bool(o.get("origem_qvd") and (not esperado or esperado.get("sem_header")))
         nota, motivos = qc.nota_confianca(status, tentativa, alertas_por_script.get(script, 0), len(prem_script),
-                                          violacoes, lin_script[script]["classe"], eh_referencia=not o.get("origem_qvd"))
+                                          violacoes, lin_script[script]["classe"], eh_referencia=not o.get("origem_qvd"),
+                                          sem_baseline=o["sem_baseline"])
         sql_hash = hashlib.sha256(o["sql"].encode("utf-8")).hexdigest()[:16]
         humana = APROVACOES.get(o["nome"])
         if status != "ok":
@@ -257,6 +274,8 @@ for script in scripts_transform:
             revisao = "aprovado"                       # aprovado antes, e o SQL não mudou
         elif humana and humana[0] == "rejeitar":
             revisao = "revisao_humana"                 # foi rejeitado: a nova versão volta para quem rejeitou
+        elif o["sem_baseline"]:
+            revisao = "revisao_humana"                # ausência de prova não equivale a validação completa
         elif nota >= REV["nota_minima_auto"]:
             revisao = "auto_aprovado"
         else:
@@ -264,7 +283,7 @@ for script in scripts_transform:
         todos_objetos[o["nome"]] = {**o, "script": script, "status": status, "parametros": params}
         registros.append((script, o["nome"], o["camada"], o.get("origem_qvd"), o.get("descricao"), o.get("cluster_by") or [],
                           o["sql"], status, [str(m) for m in msgs],
-                          int((esperados.get(o["nome"]) or {}).get("registros") or 0) if o.get("origem_qvd") else None,
+                          int(esperado["registros"]) if o.get("origem_qvd") and esperado and esperado.get("registros") is not None else None,
                           int(n) if n is not None else None, int(tentativa), LLM_ENDPOINT, float(nota), motivos, revisao,
                           sql_hash, json.dumps({**o, "parametros": params}, ensure_ascii=False)))
         CTRL.estado("objeto", o["nome"], revisao, {"script": script, "nota": nota, "status": status, "motivos": motivos})
