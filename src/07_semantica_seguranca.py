@@ -16,6 +16,7 @@
 _etapa = CTRL.etapa("07_semantica_seguranca"); _etapa.__enter__()
 import json, time, re, os, html
 import qlik_conversor as qc
+qc.PENSAMENTO = IA.get("pensamento")
 from pyspark.sql import Row
 
 APPS = [json.load(open(f"{DIR_APPS}/{f}", encoding="utf-8")) for f in sorted(os.listdir(DIR_APPS)) if f.endswith("_medidas.json")]

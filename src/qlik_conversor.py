@@ -165,7 +165,7 @@ def chave_cache(endpoint, mensagens):
     return hashlib.sha256(json.dumps([endpoint, mensagens], ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def chamar_modelo_detalhado(endpoint, mensagens, max_tokens=16000, temperature=None, timeout=900, rotulo="conversao"):
+def chamar_modelo_detalhado(endpoint, mensagens, max_tokens=16000, temperature=None, timeout=1800, rotulo="conversao"):
     """Chama o endpoint e devolve {texto, tokens_entrada, tokens_saida, segundos}.
     Cada chamada vira um trace no MLflow (quando disponível), com prompt, resposta e tokens."""
     import time
@@ -187,6 +187,11 @@ def chamar_modelo_detalhado(endpoint, mensagens, max_tokens=16000, temperature=N
     return r
 
 
+# Modo de raciocínio enviado ao endpoint (ia.pensamento na configuração). None = padrão do modelo.
+# "between_tools" desliga o raciocínio fora de chamadas de ferramenta: libera o orçamento de saída para a resposta.
+PENSAMENTO = None
+
+
 def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
     import requests
     from databricks.sdk import WorkspaceClient
@@ -197,7 +202,8 @@ def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
     r = requests.post(f"{w.config.host.rstrip('/')}/serving-endpoints/{endpoint}/invocations",
                       headers={**h, "Content-Type": "application/json"},
                       json={"messages": mensagens, "max_tokens": max_tokens,
-                            **({"temperature": temperature} if temperature is not None else {})},
+                            **({"temperature": temperature} if temperature is not None else {}),
+                            **({"thinking": {"type": PENSAMENTO}} if PENSAMENTO else {})},
                       timeout=timeout)
     r.raise_for_status()
     corpo = r.json()
@@ -205,7 +211,12 @@ def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
     if isinstance(c, list):
         c = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in c)
     uso = corpo.get("usage") or {}
-    return {"texto": c, "tokens_entrada": int(uso.get("prompt_tokens") or 0), "tokens_saida": int(uso.get("completion_tokens") or 0)}
+    cortada = corpo["choices"][0].get("finish_reason") == "length"
+    if cortada:
+        print(f"AVISO: resposta cortada no limite de {max_tokens} tokens de saída ({len(c or '')} caracteres de texto). "
+              "Aumente ia.max_tokens em Ajustes avançados.")
+    return {"texto": c, "tokens_entrada": int(uso.get("prompt_tokens") or 0), "tokens_saida": int(uso.get("completion_tokens") or 0),
+            "cortada": cortada}
 
 
 def nota_confianca(status, tentativas, n_alertas_script, n_premissas, violacoes_expectativa, classe_script,
