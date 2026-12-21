@@ -1,16 +1,25 @@
 ///$tab Main
 // Gerador do QVD de modelo · Custo assistencial (contas médicas + reembolsos)
 // Cooperativa de Saúde Vale do Ipê (empresa fictícia)
+// Escrito no padrão Qlik Deployment Framework (QDF): variáveis globais vG.*,
+// locais vL.*, labels/STORE entre colchetes e blocos de controle sem ponto e vírgula.
 SET ThousandSep='.';
 SET DecimalSep=',';
 SET DateFormat='DD/MM/YYYY';
 
-LET vPathExt   = 'lib://QVD_Extract/';
-LET vPathModel = 'lib://QVD_Model/';
-SET vAnoInicio = 2025;
+// no QDF estas variáveis vêm do 1.Init.qvs do container; aqui ficam explícitas
+SET vG.QVDPath   = 'lib://';
+SET vL.Extract   = 'QVD_Extract/';
+SET vL.Model     = 'QVD_Model/';
+SET vL.AnoInicio = ;
+
+// ano de corte padrão quando o container não define o valor
+IF Len('$(vL.AnoInicio)') = 0 THEN
+    SET vL.AnoInicio = 2025;
+ENDIF
 
 ///$tab Mapas
-MapGuia:
+[MapGuia]:
 MAPPING LOAD * INLINE [
 IE_TIPO_GUIA, DS_GUIA
 C, Consulta
@@ -18,7 +27,7 @@ S, SP/SADT
 I, Internação
 ];
 
-MapGrupoProc:
+[MapGrupoProc]:
 MAPPING LOAD * INLINE [
 CD_GRUPO, DS_GRUPO
 10, Consultas
@@ -28,7 +37,7 @@ CD_GRUPO, DS_GRUPO
 50, OPME
 ];
 
-MapTipoPrestador:
+[MapTipoPrestador]:
 MAPPING LOAD * INLINE [
 IE_TIPO_PRESTADOR, DS_TIPO
 H, Hospital
@@ -38,7 +47,7 @@ M, Médico Cooperado
 ];
 
 ///$tab Fato
-Custo:
+[Custo]:
 LOAD
     NR_ITEM_CONTA                                     as ID_ITEM,
     NR_CONTA,
@@ -52,11 +61,11 @@ LOAD
     VL_APRESENTADO,
     VL_GLOSA,
     VL_LIBERADO
-FROM [$(vPathExt)EXT_ContaMedicaItem.qvd] (qvd)
+FROM [$(vG.QVDPath)$(vL.Extract)EXT_ContaMedicaItem.qvd] (qvd)
 WHERE IE_STATUS <> 'C'
-  AND Year(DT_ATENDIMENTO) >= $(vAnoInicio);
+  AND Year(DT_ATENDIMENTO) >= $(vL.AnoInicio);
 
-Concatenate (Custo)
+Concatenate ([Custo])
 LOAD
     'R' & NR_REEMBOLSO                                as ID_ITEM,
     CD_BENEFICIARIO,
@@ -68,32 +77,32 @@ LOAD
     VL_SOLICITADO                                     as VL_APRESENTADO,
     VL_SOLICITADO - VL_REEMBOLSADO                    as VL_GLOSA,
     VL_REEMBOLSADO                                    as VL_LIBERADO
-FROM [$(vPathExt)EXT_Reembolso.qvd] (qvd)
+FROM [$(vG.QVDPath)$(vL.Extract)EXT_Reembolso.qvd] (qvd)
 WHERE IE_STATUS = 'P'
-  AND Year(DT_SOLICITACAO) >= $(vAnoInicio);
+  AND Year(DT_SOLICITACAO) >= $(vL.AnoInicio);
 
-Procedimento:
+[Procedimento]:
 LOAD
     CD_PROCEDIMENTO,
     DS_PROCEDIMENTO,
     ApplyMap('MapGrupoProc', CD_GRUPO, 'Outros')      as [Grupo Procedimento]
-FROM [$(vPathExt)EXT_Procedimento.qvd] (qvd);
+FROM [$(vG.QVDPath)$(vL.Extract)EXT_Procedimento.qvd] (qvd);
 
-Left Join (Custo)
+Left Join ([Custo])
 LOAD CD_PROCEDIMENTO, [Grupo Procedimento]
-RESIDENT Procedimento;
+Resident [Procedimento];
 
-Left Join (Custo)
+Left Join ([Custo])
 LOAD CD_BENEFICIARIO, CD_PLANO, CD_CONTRATO, CD_REGIONAL
-FROM [$(vPathExt)EXT_Beneficiario.qvd] (qvd);
+FROM [$(vG.QVDPath)$(vL.Extract)EXT_Beneficiario.qvd] (qvd);
 
-Left Join (Custo)
+Left Join ([Custo])
 LOAD
     CD_PRESTADOR,
     ApplyMap('MapTipoPrestador', IE_TIPO_PRESTADOR, 'Não informado') as [Tipo Prestador],
     If(IE_COOPERADO = 'S', 1, 0)                      as FL_COOPERADO
-FROM [$(vPathExt)EXT_Prestador.qvd] (qvd);
+FROM [$(vG.QVDPath)$(vL.Extract)EXT_Prestador.qvd] (qvd);
 
-STORE Custo        INTO [$(vPathModel)FatoCustoAssistencial.qvd] (qvd);
-STORE Procedimento INTO [$(vPathModel)DimProcedimento.qvd] (qvd);
-DROP TABLES Custo, Procedimento;
+STORE [Custo]        INTO [$(vG.QVDPath)$(vL.Model)FatoCustoAssistencial.qvd] (qvd);
+STORE [Procedimento] INTO [$(vG.QVDPath)$(vL.Model)DimProcedimento.qvd] (qvd);
+DROP Tables [Custo], [Procedimento];

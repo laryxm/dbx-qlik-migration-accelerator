@@ -115,5 +115,31 @@ class ParserQdf(unittest.TestCase):
         self.assertIn(qp.ALERTAS["STORE_DINAMICO"], a["alertas"])
 
 
+class AmostraQdf(unittest.TestCase):
+    """Os scripts de transformação da demo estão no padrão QDF e mantêm a linhagem dos clássicos."""
+    def analisar(self, nome):
+        caminho = RAIZ / "src" / "qlik_amostra" / "scripts" / f"{nome}.qvs"
+        return qp.parse_script(nome, caminho.read_text(encoding="utf-8"))
+
+    def test_custo_assistencial_qdf(self):
+        a = self.analisar("TRF_CustoAssistencial")
+        self.assertIn("vG.QVDPath", a["variaveis"])
+        self.assertEqual(a["variaveis"]["vL.AnoInicio"], "2025")          # definido dentro do IF ... ENDIF
+        self.assertEqual(sorted(a["qvds_lidos"]), ["EXT_Beneficiario.qvd", "EXT_ContaMedicaItem.qvd",
+                                                    "EXT_Prestador.qvd", "EXT_Procedimento.qvd", "EXT_Reembolso.qvd"])
+        prod = produzidos(a)
+        self.assertEqual(sorted(prod), ["DimProcedimento.qvd", "FatoCustoAssistencial.qvd"])
+        self.assertIn("Tipo Prestador", prod["FatoCustoAssistencial.qvd"]["campos"])   # Left Join([Custo])
+
+    def test_sinistralidade_qdf(self):
+        a = self.analisar("TRF_Sinistralidade")
+        self.assertIn("vL.TableName", a["variaveis"])
+        self.assertEqual(sorted(a["qvds_lidos"]), ["EXT_Beneficiario.qvd", "EXT_Mensalidade.qvd", "FatoCustoAssistencial.qvd"])
+        prod = produzidos(a)
+        self.assertEqual(list(prod), ["FatoSinistralidade.qvd"])                       # [$(vL.TableName)] resolvido
+        self.assertEqual(prod["FatoSinistralidade.qvd"]["campos"],
+                         ["CD_CONTRATO", "Competência", "VL_CUSTO", "QT_BENEF_ATENDIDOS", "VL_RECEITA", "PC_SINISTRALIDADE"])
+
+
 if __name__ == "__main__":
     unittest.main()

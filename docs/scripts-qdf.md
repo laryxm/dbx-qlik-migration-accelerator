@@ -2,6 +2,10 @@
 
 O suporte ao Qlik Deployment Framework foi introduzido pela [PR #2](https://github.com/laryxm/dbx-qlik-migration-accelerator/pull/2), de [Leticia Santos](https://github.com/leticiansantos). A integração preserva essa contribuição e seus commits, incorporando a Entrada V3 e regressões dos fluxos de validação.
 
+## Exemplo na demonstração
+
+Na amostra fictícia (`src/qlik_amostra/scripts/`), `TRF_CustoAssistencial.qvs` e `TRF_Sinistralidade.qvs` estão escritos no padrão QDF: caminhos montados com `vG.QVDPath` e `vL.*`, nome da tabela em `vL.TableName`, labels, `Resident`, `Join` e `STORE` entre colchetes, `NoConcatenate` e um bloco `IF ... ENDIF` sem ponto e vírgula. A lógica é a mesma dos scripts clássicos que eles substituíram, então os QVDs gerados pelo passo 02 continuam servindo de baseline da paridade. `EXT_ERP_Saude.qvs` e o script do app seguem o padrão clássico, para a demo mostrar os dois.
+
 ## QVDs regravados
 
 Cada `STORE` mantém um ID lógico próprio (`Saida.qvd`, `Saida__v2.qvd`...), mas agora registra também o arquivo físico e se é a versão final. Leituras internas continuam ligadas à versão existente no instante da leitura. Consumidores de outros scripts apontam para a última gravação, sem criar ciclos por redirecionamento interno.

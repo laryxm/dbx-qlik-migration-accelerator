@@ -132,7 +132,7 @@ const ENTRADAS = [
     o: "Lista de todos os arquivos QVD do ambiente Qlik, só com metadados.",
     como: "Exportação da lista de arquivos de dados do Qlik (Qlik Cloud ou QMC) ou listagem das pastas de QVD. Colunas: <code>nome, espaco, linhas, tamanho_bytes, atualizado_em</code>." },
   { k: "scripts", n: "Load scripts", f: "*.qvs", ob: "Sim", usa: "Linhagem e conversão (04 e 05)",
-    o: "O script do app e os scripts que gravam, por STORE, cada QVD usado pelo painel, até as origens. Somente scripts de consumo permitem no máximo linhagem parcial.",
+    o: "O script do app e os scripts que gravam, por STORE, cada QVD usado pelo painel, até as origens. Podem ser scripts clássicos ou no padrão Qlik Deployment Framework (QDF), com variáveis <code>vG.*</code>/<code>vL.*</code> e nomes entre colchetes. Somente scripts de consumo permitem no máximo linhagem parcial.",
     como: "Copiar do editor de carga de dados de cada app (ou do LoadScript do QVW) e salvar como <code>NomeDoApp.qvs</code>. O nome do arquivo identifica o script." },
   { k: "qvd", n: "QVDs ou só os cabeçalhos", f: "*.qvd", ob: "Sim", usa: "Linhagem, contagem e paridade (04, 05 e 08)",
     o: "O cabeçalho XML de cada QVD gerado pelos scripts: campos, número de linhas e de onde veio.",
@@ -334,7 +334,7 @@ async function pgEntrada(el) {
     </div>`) + `<div id="entrada-destinos" hidden>
     <div id="bloco-demo" hidden>${cartao("2. Catálogo da demonstração", `<label class="campo"><div class="n">Catálogo da demonstração</div><select id="catalogo-demo">${opcoesCatalogos(iso.catalogo_demo || sugerido)}</select><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label><div id="resumo-demo" aria-live="polite"></div>`)}</div>
     <div id="bloco-dev" hidden>
-      ${cartao("2. Arquivos de entrada", `<p class="d">Arquivos exportados do Qlik: load scripts (.qvs), QVDs ou só os cabeçalhos (.qvd), medidas dos apps (_medidas.json) e tabelas exportadas (.csv). Eles ficam sempre numa área própria do acelerador, separada dos seus dados.</p>
+      ${cartao("2. Arquivos de entrada", `<p class="d">Arquivos exportados do Qlik: load scripts (.qvs, clássicos ou no padrão QDF), QVDs ou só os cabeçalhos (.qvd), medidas dos apps (_medidas.json) e tabelas exportadas (.csv). Eles ficam sempre numa área própria do acelerador, separada dos seus dados.</p>
         <div class="modos-entrada" id="escolha-origem">
           ${escolha("origem-arquivos", "workspace", "Já estão no Workspace", "Estão em um volume do Unity Catalog. O app consulta e <b>copia</b> para a área do acelerador; a origem é só leitura e nunca é movida ou alterada.", tipoSalvo === "workspace")}
           ${escolha("origem-arquivos", "upload", "Fazer upload", "Envie um .zip ou os arquivos soltos pelo navegador, depois que a área de entrada estiver pronta.", tipoSalvo === "upload")}
@@ -857,7 +857,7 @@ async function pgColeta(el, opts = {}) {
   const demo = CTX.modo === "demo";
   if (demo) {
     el.innerHTML = `<div class="cartao"><h3>1c. Arquivos da demonstração</h3>
-      <p style="margin-top:0;line-height:1.55">No modo demonstração não é preciso enviar nada. O <b>passo 01</b> copia para as pastas abaixo uma amostra fictícia (scripts, medidas e inventário de uma cooperativa de saúde inventada), e o <b>passo 02</b> gera os QVDs e as tabelas exportadas a partir de um ERP sintético. É o mesmo tipo de arquivo que o cliente enviaria no modo Ambiente de desenvolvimento.</p>
+      <p style="margin-top:0;line-height:1.55">No modo demonstração não é preciso enviar nada. O <b>passo 01</b> copia para as pastas abaixo uma amostra fictícia (scripts, medidas e inventário de uma cooperativa de saúde inventada; os dois scripts de transformação seguem o padrão QDF), e o <b>passo 02</b> gera os QVDs e as tabelas exportadas a partir de um ERP sintético. É o mesmo tipo de arquivo que o cliente enviaria no modo Ambiente de desenvolvimento.</p>
       <details><summary>Quais arquivos o cliente enviaria, para quê e como obter</summary><div style="margin-top:12px">${tabelaEntradas(c.pastas)}</div></details></div>
     ${cartao("O que já está nas pastas", c.validacoes.map((v) => `<div class="check"><span class="ic ${v.ok ? "ok" : "no"}">${v.ok ? "✓" : "!"}</span><div><b>${esc(v.item)}</b><div class="d">${esc(v.dica)}</div></div></div>`).join("") + (c.arquivos.scripts.length ? "" : `<p style="font-size:12.5px;color:var(--cinza-2)">Ainda vazio: execute o passo 01 (tela Executar) para copiar a amostra.</p>`))}
     <div class="duas">${cartao("Scripts", lista("scripts"))}${cartao("Apps: medidas e tabelas exportadas", lista("apps"))}${cartao("QVDs", lista("qvd"))}${cartao("Inventário", lista("inventario"))}</div>`;

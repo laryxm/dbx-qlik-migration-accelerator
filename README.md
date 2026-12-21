@@ -162,7 +162,7 @@ Não é preciso exportar todos os QVDs:
 | Arquivo | De quais | Para quê |
 |---|---|---|
 | `inventario*.csv` (colunas `nome, espaco, linhas, tamanho_bytes, atualizado_em`) | todos os QVDs, só a lista | triagem |
-| `NomeDoApp.qvs` | os scripts da onda | linhagem e conversão |
+| `NomeDoApp.qvs` (clássico ou no padrão QDF) | os scripts da onda | linhagem e conversão |
 | `*.qvd`, só o cabeçalho | os QVDs que esses scripts gravam e leem | colunas, contagem e linhagem |
 | `*.qvd` completo | só os QVDs que os apps da onda leem | paridade linha a linha |
 | `NomeDoApp_medidas.json` | os apps da onda | metric views e paridade das métricas |
@@ -194,7 +194,7 @@ O campo **onda** identifica o lote; ele ainda não escolhe automaticamente os ar
 
 #### Upload ou envio direto ao volume
 
-Pelo navegador, o app aceita `.qvs`, `.qvd`, `_medidas.json` e `.csv`, soltos ou em ZIP. Há limite de **512 MB por upload/cópia**, também aplicado ao ZIP expandido. Arquivos TXT e XLSX não são convertidos automaticamente: scripts Qlik em TXT devem ser preparados como QVS, e planilhas auxiliares precisam de ingestão/mapeamento próprio.
+Pelo navegador, o app aceita `.qvs` (clássicos ou QDF), `.qvd`, `_medidas.json` e `.csv`, soltos ou em ZIP. Há limite de **512 MB por upload/cópia**, também aplicado ao ZIP expandido. Arquivos TXT e XLSX não são convertidos automaticamente: scripts Qlik em TXT devem ser preparados como QVS, e planilhas auxiliares precisam de ingestão/mapeamento próprio.
 
 Para arquivos maiores, use diretamente a área gerenciada exibida no app, respeitando as subpastas:
 
@@ -213,6 +213,8 @@ Mais detalhes: [Arquivos de entrada e dados a reprocessar](docs/entrada-arquivos
 #### Scripts QDF e QVDs regravados
 
 O parser reconhece variáveis com ponto (`vL.*`, `vG.*`), labels e `STORE` entre colchetes, preceding LOAD e campos qualificados. Um QVD regravado mantém versões lógicas, mas consumidores externos e cabeçalhos são ligados à versão final. A paridade usa o nome físico do arquivo, não um nome sintético `__v2`. Produtores ambíguos e nomes dinâmicos não resolvidos exigem tratamento, sem inventar origens.
+
+A amostra da demonstração tem os dois padrões: `EXT_ERP_Saude.qvs` e o script do app são clássicos, e `TRF_CustoAssistencial.qvs` e `TRF_Sinistralidade.qvs` seguem o QDF. Os quatro são fictícios.
 
 Depois de atualizar uma instalação que já analisou esses scripts, reexecute **04 e 05** para reconstruir os metadados antes da publicação/paridade. Veja [Scripts QDF e conversão sem cabeçalho](docs/scripts-qdf.md).
 

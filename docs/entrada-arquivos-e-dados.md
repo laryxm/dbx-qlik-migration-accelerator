@@ -22,7 +22,7 @@ Upload e cópia não sobrescrevem nomes existentes. A cópia exige plano atual e
 
 Arquivos via navegador e cópia entre volumes têm limite de 512 MB por operação de upload/cópia. ZIP expandido também é limitado a 512 MB. Para arquivos maiores, use as subpastas exibidas no volume gerenciado e confira novamente. O ZIP enviado pelo navegador é expandido; um ZIP já no volume não é descompactado pela cópia. Nomes de arquivo duplicados entre subpastas do ZIP/origem bloqueiam a operação.
 
-Tipos organizados automaticamente: `.qvs`, `.qvd`, `_medidas.json` e `.csv`. TXT, XLSX e outros tipos não são convertidos automaticamente. Scripts Qlik recebidos em TXT devem ser preparados como QVS; planilhas auxiliares precisam de tratamento de ingestão/mapeamento próprio.
+Tipos organizados automaticamente: `.qvs`, `.qvd`, `_medidas.json` e `.csv`. TXT, XLSX e outros tipos não são convertidos automaticamente. Os `.qvs` podem ser clássicos ou no padrão Qlik Deployment Framework (QDF), com variáveis `vG.*`/`vL.*`; veja [Scripts QDF](scripts-qdf.md). Scripts Qlik recebidos em TXT devem ser preparados como QVS; planilhas auxiliares precisam de tratamento de ingestão/mapeamento próprio.
 
 ## Planejar ingestão não é executar ingestão
 
