@@ -22,6 +22,11 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("06_publicar")
+
+# COMMAND ----------
+
 # DBTITLE 1,O que pode ser publicado
 if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
     raise ValueError("Ingestão apenas planejada: publicação bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 06.")
@@ -66,6 +71,18 @@ while mudou:
             mudou = True
 
 publicar = [objetos[n] for n, (ok, _) in decisao.items() if ok]
+# Uma tabela comum com o mesmo nome (por exemplo, carregada de um QVD no "só dashboards") impede o pipeline
+# de criar a materialized view. Não é apagada nem adotada: a execução para e explica.
+import qvd_carga
+_conflitos = []
+for o in publicar:
+    _fqn = f"{CATALOG}.{SCH_GOLD if o['camada'] == 'gold' else SCH_SILVER}.{o['nome']}"
+    if qvd_carga.tipo_existente(spark, _fqn) == "MANAGED":
+        _conflitos.append(_fqn)
+if _conflitos:
+    raise ValueError("Já existem tabelas comuns com o nome de objetos do pipeline: " + ", ".join(_conflitos)
+                     + ". Elas costumam vir de uma carga de QVDs no escopo Só dashboards. Escolha outro catálogo de resultados "
+                     "na Entrada de dados ou remova essas tabelas conscientemente; o acelerador não apaga nem adota tabelas existentes.")
 for n, (ok, motivo) in sorted(decisao.items()):
     print(f"{'PUBLICA ' if ok else 'ESPERA  '} {n:32s} {motivo}")
     CTRL.evento("06_publicar", motivo, objeto=n, tipo_objeto="objeto", nivel="info" if ok else "aviso")

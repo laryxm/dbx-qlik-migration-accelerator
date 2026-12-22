@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC ## Limpeza confirmada da demonstração
-# MAGIC Por padrão, só apresenta o inventário. Não faz parte do fluxo 01–08.
+# MAGIC Por padrão, só apresenta o inventário. Não faz parte do fluxo 01–09.
 # MAGIC A exclusão exige modo Demo, registro de procedência, plano inalterado e frase exata.
 
 # COMMAND ----------

@@ -86,3 +86,11 @@ publicacao:
     dev: {bronze: dev_bronze.erp, silver: dev_silver.custo_assistencial, gold: dev_gold.custo_assistencial}
     hml: {bronze: hml_bronze.erp, silver: hml_silver.custo_assistencial, gold: hml_gold.custo_assistencial}
     prd: {bronze: prd_bronze.erp, silver: prd_silver.custo_assistencial, gold: prd_gold.custo_assistencial}
+
+dashboards:
+  publicar: false                  # false = só rascunho; true = publica com a credencial de cada leitor (row filter por usuário)
+  pasta: null                      # pasta do workspace dos rascunhos; null = <área de trabalho da execução>/dashboards
+  moeda: BRL                       # código da moeda dos valores monetários
+  fator_altura: 1.5                # linhas do AI/BI por linha da grade da pasta Qlik
+  marcar_pendencias: true          # mostra um aviso na página no lugar de cada objeto não convertido
+  prefixo_nome: "[Qlik] "          # prefixo do nome dos dashboards gerados

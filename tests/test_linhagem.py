@@ -99,7 +99,7 @@ class Linhagem(unittest.TestCase):
         self.ctx = {
             "DIR_SCRIPTS": str(pasta / "scripts"), "DIR_QVD": str(pasta / "qvds"),
             "DIR_APPS": str(pasta / "apps"), "C": "ficticio.ctrl", "spark": self.spark,
-            "CATALOG": "ficticio", "SCH_SILVER": "silver", "SCH_GOLD": "gold",
+            "CATALOG": "ficticio", "SCH_SILVER": "silver", "SCH_GOLD": "gold", "ESCOPO": "completo", "GOLD_FONTE": "ficticio.gold",
             "BRONZE_FQN": "ficticio.bronze",
             "CONV": {"prefixos_qvd_gold": ["Fato", "Dim"],
                      "prefixos_tabela_origem_remover": [], "prefixo_tabela_bronze": "bronze_"},

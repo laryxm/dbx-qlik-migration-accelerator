@@ -282,8 +282,8 @@ class EntradaArquivos(unittest.TestCase):
         exec(trecho,ctx)
         self.assertTrue(any('fontes.erp' in c for c in ctx['comandos']))
 
-    def test_notebooks_06_a_08_bloqueiam_planejamento_tambem_fora_do_app(self):
-        for arquivo in ('06_publicar.py','07_semantica_seguranca.py','08_paridade.py'):
+    def test_notebooks_06_a_09_bloqueiam_planejamento_tambem_fora_do_app(self):
+        for arquivo in ('06_publicar.py','07_semantica_seguranca.py','08_paridade.py','09_dashboards_aibi.py'):
             codigo=(ROOT/'src'/arquivo).read_text();modulo=ast.parse(codigo)
             guard=next(n for n in modulo.body if isinstance(n,ast.If) and 'estrategia_ingestao' in ast.unparse(n.test))
             etapa=next(n for n in modulo.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='_etapa' for t in n.targets))

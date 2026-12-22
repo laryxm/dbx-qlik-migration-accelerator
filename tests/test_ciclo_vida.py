@@ -251,13 +251,13 @@ class CicloVida(unittest.TestCase):
         jornal = ciclo.caminho_jornal("controle", "qlik", self.cloud.a)
         self.assertEqual(json.loads(self.cloud.files.dados[jornal])["estado"], "falhou")
 
-    def test_fluxo_de_migracao_tem_somente_as_oito_etapas(self):
+    def test_fluxo_de_migracao_tem_somente_as_nove_etapas_sem_limpeza(self):
         import yaml
         j = yaml.safe_load((ROOT / "resources/acelerador.job.yml").read_text())["resources"]["jobs"]["acelerador_fluxo"]
         self.assertEqual([t["task_key"] for t in j["tasks"]], [
             "01_preparar_ambiente", "02_simular_ambiente_qlik", "03_inventario_triagem", "04_linhagem",
-            "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade"])
-        self.assertEqual(len(j["tasks"]), 8)
+            "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade", "09_dashboards_aibi"])
+        self.assertFalse(any("limpar" in t["task_key"] or "limpar" in t["notebook_task"]["notebook_path"] for t in j["tasks"]))
 
 
 class ApiLimpeza(unittest.TestCase):

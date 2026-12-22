@@ -132,7 +132,7 @@ class CacheConversao(unittest.TestCase):
 class ParidadeVersoes(unittest.TestCase):
     def consulta(self,columns):
         queries=[]
-        spark=SimpleNamespace(table=lambda _:SimpleNamespace(columns=columns),sql=lambda q:queries.append(q) or SimpleNamespace(collect=lambda:[]))
+        spark=SimpleNamespace(table=lambda _:SimpleNamespace(columns=columns),sql=lambda q:queries.append(q) or SimpleNamespace(collect=lambda:[]),catalog=SimpleNamespace(tableExists=lambda _:True))
         tree=ast.parse((ROOT/'src/08_paridade.py').read_text())
         nomes={'_colunas_lin','_arquivo_qvd','_versao_final','alvos'}
         nodes=[n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in nomes for t in n.targets)]

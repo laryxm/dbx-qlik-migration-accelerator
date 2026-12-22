@@ -1,8 +1,8 @@
 # dbx-qlik-migration-accelerator
 
-Acelerador para planejar e executar migrações do Qlik para o Databricks. Classifica o inventário, analisa os load scripts, gera SQL com IA, aplica validações e revisão humana e compara os resultados com o Qlik. A operação é acompanhada por um app no Databricks Apps.
+Acelerador para planejar e executar migrações do Qlik para o Databricks. Classifica o inventário, analisa os load scripts, gera SQL com IA, aplica validações e revisão humana, compara os resultados com o Qlik e recria as pastas dos apps como dashboards AI/BI. A operação é acompanhada por um app no Databricks Apps.
 
-**Upload de arquivos não é ingestão de tabelas.** Scripts, cabeçalhos e exports ficam em um volume gerenciado. Para reprocessar dados, as origens precisam estar ingeridas e mapeadas no Bronze. Sem essas tabelas, a opção **Planejar a ingestão** executa a análise e gera a especificação, sem publicar nem executar conectores.
+**Upload de arquivos não é ingestão de tabelas.** Scripts, cabeçalhos e exports ficam em um volume gerenciado. Para reprocessar dados, as origens precisam estar ingeridas e mapeadas no Bronze. Sem essas tabelas, **Planejar a ingestão** gera a especificação sem publicar, e **Carregar os QVDs como tabelas (POC)** usa os QVDs de extração enviados completos como Bronze, na área do acelerador.
 
 O suporte a scripts QDF e à conversão sem cabeçalhos recebeu a contribuição de **[Leticia Santos](https://github.com/leticiansantos)**, na [PR #2](https://github.com/laryxm/dbx-qlik-migration-accelerator/pull/2).
 
@@ -25,18 +25,23 @@ O suporte a scripts QDF e à conversão sem cabeçalhos recebeu a contribuição
 
 ## 1. O que ele faz
 
-São 8 passos, executados por um job serverless e acompanhados pelo app:
+São 9 passos, executados por um job serverless e acompanhados pelo app:
 
 | Passo | O que faz |
 |---|---|
 | 1 · Preparar | Cria schemas, volume e tabelas de controle, e dá ao app as permissões que ele precisa |
-| 2 · Simular Qlik | Só no modo demonstração: gera um ERP e QVDs fictícios |
+| 2 · Simular Qlik ou carregar QVDs | Na demonstração, gera um ERP e QVDs fictícios. No desenvolvimento, só roda para carregar os QVDs enviados como tabelas (POC) |
 | 3 · Triagem | Consolida famílias de QVDs e sugere migrar, eleger oficial, revisar, arquivar ou descartar |
 | 4 · Linhagem | Relaciona fontes, QVDs, scripts e medidas; identifica produtores ausentes, versões e ambiguidades |
 | 5 · Conversão | No planejamento, gera a especificação de ingestão. Com origens disponíveis, gera SQL com IA e valida no sandbox; sem cabeçalho de referência, exige revisão humana |
 | 6 · Publicar | Cria o pipeline com o que foi aprovado e um bundle para dev, hml e prd |
 | 7 · Métricas e segurança | Medidas mestras viram metric views; Section Access vira row filter |
 | 8 · Paridade | Compara com o Qlik: contagem, somas, linha a linha e métricas dos apps |
+| 9 · Dashboards | Recria as pastas de cada app como páginas de um dashboard AI/BI sobre as metric views, em rascunho |
+
+**Escolha o que migrar:** só o fluxo de dados (01 a 08), o fluxo e os dashboards (01 a 09) ou só os dashboards (01, 04, 07, 08 e 09). Antes de executar, a Entrada lê os arquivos, desenha a linhagem prevista e diz o que falta para o escopo escolhido. Sem dados no Databricks, dá para começar uma POC carregando os próprios QVDs como tabelas. Detalhes em [O que migrar e validação da entrada](docs/escopos-e-validacao.md).
+
+O passo 9 não usa IA: cada objeto do Qlik (KPI, gráfico, tabela, pivô, mapa, filter pane) vira um widget com as medidas mestras já convertidas e testadas no passo 7. Mapa vira symbol-map (latitude/longitude) ou choropleth (UF ou país). O que não tem equivalente, como gauges e extensões, fica marcado na página. Detalhes em [Pastas do Qlik para dashboards AI/BI](docs/dashboards-aibi.md). Para aproximar cores, fontes e formatos do painel original, há um [prompt de identidade visual](docs/prompt-identidade-visual-qlik.md) com verificador que bloqueia mudanças fora da apresentação. Para slides de antes e depois, `tools/simular_painel_qlik.py` desenha as pastas no estilo do Qlik a partir dos QVDs.
 
 A nota de confiança é **calculada pelo acelerador**, não pela IA. O mínimo padrão para aprovação automática é 85. Para objetos associados a QVDs sem cabeçalho, a nota tem teto 84 e a revisão humana é obrigatória mesmo se o mínimo for alterado. A aprovação fica vinculada ao hash do SQL.
 
@@ -123,7 +128,7 @@ Variáveis opcionais: `prefixo_schema`, `modelo` e `app_nome`, com os padrões d
 
 ### O que fica pronto ao instalar
 
-- **App e job serverless:** o app acompanha e dispara as oito etapas do job; há no máximo uma execução do job por vez.
+- **App e job serverless:** o app acompanha e dispara as nove etapas do job; há no máximo uma execução do job por vez.
 - **Recursos vinculados ao app:** warehouse com `CAN_USE`, job com `CAN_MANAGE_RUN` e endpoint de modelo com `CAN_QUERY`. O Databricks Apps fornece o service principal do app; não é preciso cadastrar um token no acelerador.
 - **Estrutura inicial:** schemas de controle, Bronze, Silver, Gold e sandbox, volume de arquivos, subpastas, tabelas de controle e configuração efetiva. O passo 01 tenta conceder ao app os acessos necessários; se não puder, lista os comandos para o dono do catálogo executar.
 - **Padrões de funcionamento:** são carregados de [`src/config/acelerador.yml`](src/config/acelerador.yml), incluindo triagem, conversão, revisão, paridade, segurança e publicação. Não é preciso preenchê-los no instalador; os ajustes disponíveis na interface estão na tabela abaixo.
@@ -144,6 +149,7 @@ A instalação executa somente a preparação (`modo=cliente`, `apenas_preparar=
 | **Ajustes avançados · Paridade** | Tolerâncias relativa e absoluta, colunas de período, dimensões do N2 e prefixos das colunas numéricas. |
 | **Ajustes avançados · Segurança** | Grupo administrador, prefixo dos grupos do IdP, tabela que recebe o row filter, coluna de filtro e coluna usada no teste por perfil. Isso não altera as permissões do service principal do app no workspace ou no Unity Catalog. |
 | **Ajustes avançados · Publicação** | Nome do bundle/pipeline gerado, agendamento Quartz, fuso e destinos Bronze/Silver/Gold para dev, hml e prd no bundle de saída. Não renomeia o app nem o job do acelerador. |
+| **Ajustes avançados · Dashboards AI/BI** | Publicar ou só rascunho, pasta do workspace, moeda, escala da grade, marcação de pendências e prefixo do nome. |
 | **Ajustes avançados · Nomes das pastas de entrada** | Nomes das subpastas de inventário, scripts, apps e QVDs. Não move arquivos que já estejam nas pastas anteriores. |
 | **Ajustes avançados · Tags extras** | Tags adicionais aplicadas aos recursos nas próximas execuções. |
 
@@ -167,8 +173,9 @@ Não é preciso exportar todos os QVDs:
 | `*.qvd` completo | só os QVDs que os apps da onda leem | paridade linha a linha |
 | `NomeDoApp_medidas.json` | os apps da onda | metric views e paridade das métricas |
 | `hypercube*.csv` (separador `;`, decimal `,`) | uma tabela por visão importante do app | paridade das métricas |
+| `NomeDoApp_pastas.json` (opcional) | os apps da onda | dashboards AI/BI (passo 9) |
 
-Para analisar a linhagem, os QVDs de extração não precisam vir completos. Para reprocessar dados, configure uma ingestão aprovada, por exemplo pelo Lakeflow Connect, e informe as tabelas no Bronze. **O acelerador não configura nem executa essa ingestão automaticamente.** Uma conexão nomeada por `LIB CONNECT TO` no Qlik não comprova JDBC nem fornece a configuração da conexão no Databricks. O formato do arquivo de medidas está em [`src/qlik_amostra/apps/`](src/qlik_amostra/apps/).
+Para analisar a linhagem, os QVDs de extração não precisam vir completos. Para reprocessar dados, configure uma ingestão aprovada, por exemplo pelo Lakeflow Connect, e informe as tabelas no Bronze. **O acelerador não configura nem executa essa ingestão automaticamente.** Uma conexão nomeada por `LIB CONNECT TO` no Qlik não comprova JDBC nem fornece a configuração da conexão no Databricks. Os formatos dos arquivos de medidas e de pastas estão em [`src/qlik_amostra/apps/`](src/qlik_amostra/apps/); o de pastas é explicado em [docs/dashboards-aibi.md](docs/dashboards-aibi.md).
 
 Pacote mínimo para um painel:
 
@@ -183,18 +190,17 @@ Somente scripts de consumo e QVDs finais permitem, no máximo, uma linhagem parc
 
 Na aba **1 · Entrada de dados**:
 
-1. **Modo:** escolha Demonstração ou Ambiente de desenvolvimento. Cada abertura da Entrada começa sem modo antecipado. Na demo, um catálogo recebe entradas e resultados. Desenvolvimento nunca executa a etapa 02.
-2. **Arquivos de entrada:** escolha **Já estão no Workspace** ou **Fazer upload**. No primeiro caso, informe catálogo, schema, volume e subpasta da origem. Nos dois, escolha os catálogos da área de entrada e dos resultados, que podem ser iguais. O schema e o volume de destino são gerados pelo acelerador.
-3. **Continuar:** confira o caminho, a existência e o conteúdo do volume. O botão salva a seleção e cria/confere apenas os recursos próprios apresentados. Recursos preexistentes sem procedência não são adotados; falta de acesso não aparece como pasta vazia.
-4. **Receber arquivos:** envie arquivos soltos ou um ZIP pelo upload; o app organiza os tipos nas subpastas. Ou revise o plano e autorize a cópia do Workspace para a área gerenciada. A origem é preservada, sem sobrescrever arquivos. O upload aparece antes da conferência final.
-5. **Dados a reprocessar:** escolha **Planejar a ingestão** ou **Tabelas já estão no Databricks**. O planejamento permite 01, 03, 04 e 05 e encerra após a especificação, sem modelo, ingestão ou publicação. No segundo caso, selecione catálogo e schema das tabelas; os nomes e contratos precisam atender ao mapeamento validado.
-6. **Revisar arquivos:** confira a lista e marque a confirmação final antes de seguir para Executar. Alterações de seleção, upload ou cópia invalidam essa aprovação; entrada vazia em desenvolvimento não pode ser aprovada.
+1. **Modo:** Demonstração ou Ambiente de desenvolvimento. Cada abertura da Entrada começa sem modo escolhido. Na demo, um catálogo recebe entradas e resultados.
+2. **O que migrar:** fluxo de dados (01 a 08), fluxo de dados e dashboards (01 a 09) ou só dashboards (01, 04, 07, 08 e 09). A tela mostra o que enviar para cada escolha.
+3. **Arquivos de entrada:** **Já estão no Workspace** (cópia de um volume, origem só leitura) ou **Fazer upload** (arquivos soltos ou ZIP, separados nas subpastas pelo app). Escolha os catálogos da área de entrada e dos resultados; schema e volume são criados pelo acelerador. Recursos preexistentes sem procedência não são adotados.
+4. **De onde vêm os dados:** **Planejar a ingestão** (até a especificação, sem publicar), **Tabelas já no Databricks** (catálogo e schema das origens) ou **Carregar os QVDs como tabelas (POC)**. No "só dashboards", as opções são o modelo já publicado ou os QVDs que o app lê.
+5. **Leitura, validação e linhagem:** o app lê os arquivos, desenha a linhagem prevista e lista o que bloqueia e o que é só aviso. A confirmação aparece sem bloqueios; qualquer mudança de seleção, upload ou cópia exige ler de novo.
 
 O campo **onda** identifica o lote; ele ainda não escolhe automaticamente os arquivos ou calcula suas dependências. Monte uma entrada por escopo e mantenha todos os scripts da cadeia necessária.
 
 #### Upload ou envio direto ao volume
 
-Pelo navegador, o app aceita `.qvs` (clássicos ou QDF), `.qvd`, `_medidas.json` e `.csv`, soltos ou em ZIP. Há limite de **512 MB por upload/cópia**, também aplicado ao ZIP expandido. Arquivos TXT e XLSX não são convertidos automaticamente: scripts Qlik em TXT devem ser preparados como QVS, e planilhas auxiliares precisam de ingestão/mapeamento próprio.
+Pelo navegador, o app aceita `.qvs` (clássicos ou QDF), `.qvd`, `_medidas.json`, `_pastas.json` e `.csv`, soltos ou em ZIP. Há limite de **512 MB por upload/cópia**, também aplicado ao ZIP expandido. Arquivos TXT e XLSX não são convertidos automaticamente: scripts Qlik em TXT devem ser preparados como QVS, e planilhas auxiliares precisam de ingestão/mapeamento próprio.
 
 Para arquivos maiores, use diretamente a área gerenciada exibida no app, respeitando as subpastas:
 
@@ -203,7 +209,7 @@ Para arquivos maiores, use diretamente a área gerenciada exibida no app, respei
 ├── inventario/  # inventario*.csv no formato esperado, não o XLSX
 ├── scripts/     # app e scripts geradores em .qvs
 ├── qvd/         # cabeçalhos ou QVDs completos, conforme a etapa
-└── apps/        # *_medidas.json e exports/hypercubes .csv
+└── apps/        # *_medidas.json, *_pastas.json e exports/hypercubes .csv
 ```
 
 Não deixe tudo na raiz nem coloque um ZIP no volume esperando descompactação automática. O ZIP só é expandido quando enviado pelo upload do app. Nomes duplicados entre subpastas do ZIP/origem bloqueiam a operação. O nome-base do QVS do app deve coincidir com o campo `app` do JSON de medidas, inclusive a normalização dos acentos.
@@ -243,6 +249,7 @@ Equivalências por camada:
 | Silver | `<cat_resultados>.<escopo>_silver` | transformações intermediárias e referências |
 | Gold | `<cat_resultados>.<escopo>_gold` | fatos e dimensões consumidos pelos apps |
 | Metric views | `<cat_resultados>.<escopo>_gold` (`mv_*`) | medidas mestras |
+| Dashboards AI/BI | rascunho no workspace; JSON em `saida/dashboards/` no volume do controle | pastas e objetos dos apps |
 | Controle do modo | `<cat_resultados>.<escopo>_ctrl` | inventário, linhagem, conversão, paridade e auditoria |
 | Sandbox | `<cat_resultados>.<escopo>_sandbox` | validação do SQL gerado |
 
@@ -296,6 +303,7 @@ As mudanças feitas em **Entrada de dados** e **Ajustes avançados** são persis
 - Sem a cadeia de produtores, a linhagem é incompleta. Nomes ambíguos entre produtores e `STORE` dinâmico não resolvido precisam de tratamento explícito.
 - Ainda não existe um kit completo que exporte automaticamente todos os scripts, includes, cabeçalhos e baselines do Qlik.
 - Expressões que dependem da seleção do usuário no Qlik exigem revisão de contexto, dimensões e filtros.
+- Nos dashboards, a seleção associativa do Qlik não existe: o filtro age só nos datasets que têm o campo. Mapas, gauges, extensões e medidas inline sem medida mestra ficam como pendência. O `.lvdash.json` referencia as metric views do ambiente atual; ajuste catálogo e schema antes de importar em hml ou prd.
 - `ia.max_tokens` tem padrão de 64 mil para respostas longas. Confira suporte e custo do endpoint; `ia.pensamento` é opcional, depende do modelo e fica `null` por padrão.
 
 ## 10. Desinstalar
@@ -310,7 +318,7 @@ O `bundle destroy` pede confirmação e remove os recursos gerenciados pelo bund
 
 A interface mostra os assets da demo e os recursos que devem ser preservados. O código de inventário mantém identidade/proprietário dos schemas, volumes, tabelas e funções, bloqueia recursos sem procedência, recusa arquivos desconhecidos e invalida o plano se algo mudar. Nenhum catálogo, origem de desenvolvimento ou recurso compartilhado pode entrar na exclusão.
 
-**Estado atual: a execução da exclusão manual permanece desabilitada.** O fluxo principal tem somente as etapas 01–08 e nunca dispara limpeza automática. O módulo de limpeza e a confirmação por frase digitada estão sendo testados com SDK em memória; não há tarefa de exclusão registrada no instalador/job principal. Habilitar uma operação manual separada ainda depende de autorização. Enquanto isso, o endpoint de execução recusa a solicitação sem iniciar job ou excluir assets.
+**Estado atual: a execução da exclusão manual permanece desabilitada.** O fluxo principal tem somente as etapas 01–09 e nunca dispara limpeza automática. O módulo de limpeza e a confirmação por frase digitada estão sendo testados com SDK em memória; não há tarefa de exclusão registrada no instalador/job principal. Habilitar uma operação manual separada ainda depende de autorização. Enquanto isso, o endpoint de execução recusa a solicitação sem iniciar job ou excluir assets.
 
 Não remova schemas por nome com `CASCADE` como atalho para limpar uma instalação. Primeiro revise um inventário completo, a procedência dos assets e as dependências.
 
@@ -319,10 +327,10 @@ Não remova schemas por nome com `CASCADE` como atalho para limpar uma instalaç
 ```
 databricks.yml        bundle e variáveis da instalação
 resources/            definição do job e do app
-src/                  os 8 passos, a configuração e a amostra fictícia
+src/                  os 9 passos, a configuração e a amostra fictícia
 app/                  o app (FastAPI + HTML)
 instalar/             instalação guiada (instalar.sh) e por notebook
-docs/                 diagrama e imagens
+docs/                 diagrama, imagens e guias (escopos e validação, entrada, QDF, dashboards)
 ```
 
 ## 12. Contribuidores
@@ -339,7 +347,7 @@ python -m unittest discover -s tests -v
 node --check app/static/app.js
 ```
 
-Os testes usam arquivos sintéticos e SDK/Spark simulados. Não acessam workspace, modelo ou dados de cliente. Cobrem isolamento, cópia confirmada, upload, preservação de arquivos, planejamento sem ingestão, scripts QDF, versões finais, cache inválido e revisão obrigatória sem baseline. A suíte também verifica que as cópias de isolamento em `app/` e `src/` são idênticas. O workflow [Regressão offline](https://github.com/laryxm/dbx-qlik-migration-accelerator/actions/workflows/testes.yml) executa os testes em Python 3.11/3.12 e confere a sintaxe do JavaScript.
+Os testes usam arquivos sintéticos e SDK/Spark simulados. Não acessam workspace, modelo ou dados de cliente. Cobrem isolamento, cópia confirmada, upload, preservação de arquivos, planejamento sem ingestão, scripts QDF, versões finais, cache inválido, revisão obrigatória sem baseline e a conversão das pastas em dashboards. A suíte também verifica que as cópias de `isolamento.py`, `ciclo_vida.py` e `qlik_dashboard.py` em `app/` e `src/` são idênticas. O workflow [Regressão offline](https://github.com/laryxm/dbx-qlik-migration-accelerator/actions/workflows/testes.yml) executa os testes em Python 3.11/3.12 e confere a sintaxe do JavaScript.
 
 ## Licença
 

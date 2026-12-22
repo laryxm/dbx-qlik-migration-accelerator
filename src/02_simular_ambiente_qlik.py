@@ -21,10 +21,53 @@ dbutils.library.restartPython()
 # COMMAND ----------
 
 # DBTITLE 1,Só roda no modo demonstração
+import qvd_carga
+
+def carregar_qvds(alvo):
+    """POC: os QVDs enviados viram tabelas nos schemas do próprio acelerador (Bronze ou Gold)."""
+    import qlik_parser as _qp
+    _scripts = {f[:-4]: open(f"{DIR_SCRIPTS}/{f}", encoding="utf-8").read() for f in sorted(os.listdir(DIR_SCRIPTS)) if f.lower().endswith(".qvs")}
+    _analises = {n: _qp.parse_script(n, t) for n, t in _scripts.items()}
+    _headers = {f: _qp.parse_qvd_header(f"{DIR_QVD}/{f}") for f in sorted(os.listdir(DIR_QVD)) if f.lower().endswith(".qvd")}
+    _analises, _ = _qp.vincular_versoes(_analises, _headers)
+    itens = qvd_carga.planejar(_analises, alvo, CONV, BRONZE_FQN, CATALOG, SCH_GOLD, SCH_SILVER)
+    if not itens:
+        raise ValueError(f"Nenhum QVD para carregar no {alvo}. Confira os scripts e QVDs enviados na Entrada de dados.")
+    faltam = [a for a, _, _ in itens if not os.path.exists(f"{DIR_QVD}/{a}")]
+    if faltam:
+        raise ValueError(f"Faltam os QVDs completos: {', '.join(faltam)}. Envie-os na Entrada de dados.")
+    anotar = None
+    if AMBIENTE_ISOLADO.get("interface_v2") and MODO == "demo":
+        import ciclo_vida
+        anotar = lambda nome: ciclo_vida.anotar_objeto(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO, "tabela/view", nome)
+    for schema in {d.rsplit(".", 1)[0] for _, d, _ in itens}:
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+    feitos = qvd_carga.carregar(spark, itens, DIR_QVD, tags_sql=None, ao_criar=anotar)
+    for arquivo, destino, linhas, motivo in feitos:
+        if linhas is None:
+            print(f"{arquivo:32s} -> {destino:70s} {motivo}")
+            continue
+        spark.sql(tags_sql("TABLE", destino))
+        print(f"{arquivo:32s} -> {destino:70s} {linhas:>10,} linhas ({motivo})")
+        CTRL.estado("qvd", arquivo, "carregado", {"tabela": destino, "linhas": linhas, "alvo": alvo})
+    carregados = [d for _, d, n, _ in feitos if n is not None]
+    reaproveitados = [d for _, d, n, _ in feitos if n is None]
+    CTRL.evento("02_simular_ambiente_qlik", f"{len(carregados)} QVD(s) carregados como tabelas no {alvo} (POC)"
+                + (f"; {len(reaproveitados)} já existiam como objetos de pipeline e foram reaproveitados" if reaproveitados else ""),
+                detalhe={"carregados": carregados, "reaproveitados": reaproveitados})
+    return feitos
+
 if MODO != "demo":
-    CTRL.evento("02_simular_ambiente_qlik", "modo cliente: simulação pulada")
+    if ESTRATEGIA != "qvd":
+        CTRL.evento("02_simular_ambiente_qlik", "modo cliente: simulação pulada")
+        CTRL.gravar()
+        dbutils.notebook.exit("modo cliente: o passo de simulação não se aplica")
+    # POC no desenvolvimento: nada é simulado; os QVDs reais enviados viram tabelas do acelerador
+    if APENAS_PREPARAR:
+        dbutils.notebook.exit("apenas preparação: carga não autorizada")
+    carregar_qvds("gold" if ESCOPO == "dashboards" else "bronze")
     CTRL.gravar()
-    dbutils.notebook.exit("modo cliente: o passo de simulação não se aplica")
+    dbutils.notebook.exit("QVDs carregados como tabelas")
 # Defesa também para execução isolada deste notebook, fora do app.
 _verificacao_demo = iso.conferir_sdk(CLIENTE_ISOLAMENTO, AMBIENTE_ISOLADO)
 if _verificacao_demo["bloqueios"] or _verificacao_demo["marcador"] != iso.vinculo(AMBIENTE_ISOLADO):
@@ -231,6 +274,10 @@ dim_proc = pd.DataFrame({
 })
 custo = custo.merge(dim_proc[["CD_PROCEDIMENTO", "Grupo Procedimento"]], on="CD_PROCEDIMENTO", how="left")
 custo = custo.merge(ext["EXT_Beneficiario"][["CD_BENEFICIARIO", "CD_PLANO", "CD_CONTRATO", "CD_REGIONAL"]], on="CD_BENEFICIARIO", how="left")
+map_reg_lat = {"CAP": -19.9167, "NOR": -16.7350, "SUL": -22.2300, "AGR": -18.9186}
+map_reg_lon = {"CAP": -43.9345, "NOR": -43.8617, "SUL": -45.9364, "AGR": -48.2772}
+custo["NR_LATITUDE"] = custo.CD_REGIONAL.map(map_reg_lat).astype(float)    # ApplyMap(..., Null())
+custo["NR_LONGITUDE"] = custo.CD_REGIONAL.map(map_reg_lon).astype(float)
 pr = ext["EXT_Prestador"]
 dim_pr = pd.DataFrame({
     "CD_PRESTADOR": pr.CD_PRESTADOR,
@@ -330,4 +377,12 @@ display(dbutils.fs.ls(DIR_APPS))
 
 # DBTITLE 1,Registrar no controle
 CTRL.evento("02_simular_ambiente_qlik", f"ERP sintético, {len(os.listdir(DIR_QVD))} QVDs e hypercubes gerados em {_t.time() - _t0:.0f}s")
+if ESCOPO == "dashboards":
+    # só dashboards na demo: o modelo do app vem dos QVDs finais gerados acima
+    carregar_qvds("gold")
+# A simulação regrava QVDs e hypercubes da própria entrada (já conferida acima). Registra o comprovante
+# desta execução, como o passo 01 faz; sem isso, uma execução que começa no 02 falharia no 03.
+os.makedirs(f"{VOLUME}/config/conferencias", exist_ok=True)
+with open(f"{VOLUME}/config/conferencias/{EXECUCAO_ID}.json", "w", encoding="utf-8") as _f:
+    json.dump({"ambiente": iso.vinculo(AMBIENTE_ISOLADO), "conferencia_id": CONFERENCIA_ENTRADA}, _f)
 CTRL.gravar()

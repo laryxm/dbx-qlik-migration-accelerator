@@ -12,6 +12,11 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("07_semantica_seguranca")
+
+# COMMAND ----------
+
 # DBTITLE 1,Contexto
 if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
     raise ValueError("Ingestão apenas planejada: semântica bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 07.")
@@ -23,8 +28,11 @@ from pyspark.sql import Row
 
 APPS = [json.load(open(f"{DIR_APPS}/{f}", encoding="utf-8")) for f in sorted(os.listdir(DIR_APPS)) if f.endswith("_medidas.json")]
 gold = {}
-for r in spark.sql(f"""SELECT table_name, column_name, full_data_type FROM {CATALOG}.information_schema.columns
-                       WHERE table_schema = '{SCH_GOLD}' ORDER BY table_name, ordinal_position""").collect():
+_cat_modelo, _sch_modelo = GOLD_FONTE.split(".")
+for r in spark.sql(f"""SELECT table_name, column_name, full_data_type FROM {_cat_modelo}.information_schema.columns
+                       WHERE table_schema = '{_sch_modelo}' AND left(table_name, 2) <> '__' AND left(table_name, 10) <> 'event_log_'
+                         AND left(table_name, 3) <> 'mv_'
+                       ORDER BY table_name, ordinal_position""").collect():
     gold.setdefault(r.table_name, []).append((r.column_name, r.full_data_type))
 mapa_qvd = {r.qvd: r.objeto_destino for r in spark.table(f"{C}.lin_qvd").collect()}
 print(f"{len(APPS)} app(s) · {sum(len(a['medidas_mestras']) for a in APPS)} medidas mestras · tabelas gold: {sorted(gold)}")
@@ -67,15 +75,15 @@ M3. Set Analysis {<Campo={'v'}>} vira agregação com FILTER (WHERE campo = 'v')
 M4. Razões (Glosa %, per capita, sinistralidade) são medidas compostas: MEASURE(a) / MEASURE(b), nunca média de razões.
 M5. Expressões dependentes da seleção do usuário (ex.: $(=Max(...))) que não têm equivalente direto: marque
     "convertida_com_ressalva" e proponha a alternativa mais próxima, explicando na observação.
-M6. Inclua como dimensões as colunas de filtro relevantes (competência, tipo de guia, grupo de procedimento, tipo de prestador, regional, plano).
+M6. Inclua como dimensões as colunas de filtro relevantes (competência, tipo de guia, grupo de procedimento, tipo de prestador, regional, plano) e as coordenadas ou a geografia que existirem (latitude, longitude, UF, município), com name igual à coluna.
 M7. Nomes de medidas em snake_case ASCII. display_name igual ao título Qlik.
 M8. Dimensão que é uma coluna direta do Gold tem name IGUAL ao nome da coluna (ex.: competencia, tipo_guia).
 """
 
 def user_mv(app):
     return ("MEDIDAS MESTRAS EXPORTADAS DO APP " + app["app"] + "\n" + json.dumps(app["medidas_mestras"], ensure_ascii=False, indent=1)
-            + "\n\nMAPEAMENTO DOS QVDs DO APP PARA O GOLD\n" + "\n".join(f"- {q} -> {o}" for q, o in mapa_qvd.items() if f".{SCH_GOLD}." in o)
-            + "\n\nCOLUNAS DO GOLD\n" + "\n".join(f"- {CATALOG}.{SCH_GOLD}.{t}(" + ", ".join(f"{c} {ty}" for c, ty in cols) + ")" for t, cols in gold.items())
+            + "\n\nMAPEAMENTO DOS QVDs DO APP PARA O GOLD\n" + "\n".join(f"- {q} -> {o}" for q, o in mapa_qvd.items() if o and o.startswith(GOLD_FONTE + "."))
+            + "\n\nCOLUNAS DO GOLD\n" + "\n".join(f"- {GOLD_FONTE}.{t}(" + ", ".join(f"{c} {ty}" for c, ty in cols) + ")" for t, cols in gold.items())
             + "\n\nNomes Qlik com espaço ou acento estão normalizados no Gold: [Tipo Guia] = tipo_guia, [Competência] = competencia.")
 
 def chamar(msgs):
@@ -135,7 +143,8 @@ for app in APPS:
         linhas_sem.append((app["app"], m["qId"], m["titulo"], m["metric_view"], m["medida"], m["status"], m.get("observacao"), teste))
         CTRL.estado("medida", f"{app['app']}/{m['qId']}", "convertido" if teste == "ok" else "bloqueado",
                     {"titulo": m["titulo"], "metric_view": m["metric_view"], "status": m["status"], "teste": teste})
-    CTRL.evento("07_semantica_seguranca", f"{app['app']}: {len(saida['metric_views'])} metric views, {len(falhas)} falhas", objeto=app["app"], tipo_objeto="app")
+    CTRL.evento("07_semantica_seguranca", f"{app['app']}: {len(saida['metric_views'])} metric views, {len(falhas)} falhas", objeto=app["app"], tipo_objeto="app",
+                nivel="aviso" if falhas else "info")
 saida = {"metric_views": todas_mv}
 spark.createDataFrame(linhas_sem, "app STRING, qId STRING, titulo STRING, metric_view STRING, medida STRING, status STRING, observacao STRING, teste STRING") \
      .write.mode("overwrite").option("overwriteSchema", True).saveAsTable(f"{C}.sem_medida")
@@ -194,7 +203,7 @@ FROM {C}.lin_medida_completa GROUP BY ALL ORDER BY medida_qlik
 
 # DBTITLE 1,Gerar o glossário para as Pages (um documento por app)
 lin = spark.table(f"{C}.lin_medida_completa").collect()
-doc = spark.table(f"{C}.doc_coluna").collect()
+doc = spark.table(f"{C}.doc_coluna").collect() if spark.catalog.tableExists(f"{C}.doc_coluna") else []   # vem do passo 05
 dir_docs = f"{DIR_SAIDA}/docs"
 os.makedirs(dir_docs, exist_ok=True)
 os.makedirs(f"{DIR_TRABALHO}/docs_gerados", exist_ok=True)
@@ -303,7 +312,7 @@ display(spark.table(f"{C}.gov_acesso_regional_efetivo"))
 # COMMAND ----------
 
 # DBTITLE 1,Teste por perfil
-fato = f"{CATALOG}.{SCH_GOLD}.{SEG['tabela_alvo']}"
+fato = f"{GOLD_FONTE}.{SEG['tabela_alvo']}"
 COL, VAL = SEG["coluna_filtro"], SEG["coluna_valor_teste"]
 if not spark.catalog.tableExists(fato):
     CTRL.evento("07_semantica_seguranca", f"{fato} ainda não foi publicada: o teste por perfil roda depois que ela for aprovada e publicada "

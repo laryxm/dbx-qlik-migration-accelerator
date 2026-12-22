@@ -74,7 +74,7 @@ from databricks.sdk.service import jobs
 
 NOME_JOB = f"{APP_NOME}-fluxo"          # um job por instalação: dá para ter mais de uma no mesmo workspace
 PASSOS = ["01_preparar_ambiente", "02_simular_ambiente_qlik", "03_inventario_triagem", "04_linhagem",
-          "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade"]
+          "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade", "09_dashboards_aibi"]
 tarefas, anterior = [], None
 for p in PASSOS:
     tarefas.append(jobs.Task(task_key=p, notebook_task=jobs.NotebookTask(notebook_path=f"{REPO}/src/{p}"),
@@ -86,7 +86,7 @@ spec = dict(
     parameters=[jobs.JobParameterDefinition(name=k, default=v) for k, v in {
         "catalogo": CATALOGO, "prefixo_schema": PREFIXO, "onda": "", "modo": "",
         "conferencia_entrada": "", "configuracao_execucao": "", "apenas_preparar": "false", "modelo": MODELO,
-        "app_nome": APP_NOME, "execucao_id": "{{job.run_id}}"}.items()])
+        "app_nome": APP_NOME, "warehouse_id": WAREHOUSE_ID, "execucao_id": "{{job.run_id}}"}.items()])
 existente = list(w.jobs.list(name=NOME_JOB))
 if existente:
     JOB_ID = existente[0].job_id

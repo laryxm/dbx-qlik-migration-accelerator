@@ -27,6 +27,11 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("05_conversao_ia")
+
+# COMMAND ----------
+
 # DBTITLE 1,Contexto da conversão
 _etapa = CTRL.etapa("05_conversao_ia"); _etapa.__enter__()
 import json, re, time, os, hashlib

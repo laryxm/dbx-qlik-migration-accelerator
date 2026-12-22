@@ -3,7 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => (v === null || v === undefined ? "" : String(v)).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n === null || n === undefined || n === "" ? "" : Number(n).toLocaleString("pt-BR", { maximumFractionDigits: d, minimumFractionDigits: 0 }));
-const dataHora = (v) => { if (!v) return ""; const d = typeof v === "number" ? new Date(v) : new Date(String(v).replace(" ", "T") + (String(v).includes("Z") || String(v).includes("+") ? "" : "Z")); return isNaN(d) ? esc(v) : d.toLocaleString("pt-BR"); };
+const dataHora = (v) => { if (!v) return ""; const t = String(v).replace(" ", "T"); const d = typeof v === "number" ? new Date(v) : new Date(/(Z|[+-]\d\d:?\d\d)$/.test(t) ? t : t + "Z"); return isNaN(d) ? esc(v) : d.toLocaleString("pt-BR"); };
 
 let CTX = null;
 let timer = null;
@@ -29,11 +29,15 @@ const CLASSE_STATUS = {
   bloqueado: "s-erro", erro: "s-erro", FAILED: "s-erro", rejeitado: "s-erro", rejeitar: "s-erro", divergente: "s-erro",
   paridade_divergente: "s-erro", falhou: "s-erro", nao_convertida: "s-erro", descartar: "s-neutro", descartado: "s-neutro",
   arquivar_historico: "s-neutro", arquivado: "s-neutro",
+  convertido_com_ressalva: "s-aviso", nao_convertido: "s-erro", nao_aplicavel: "s-neutro", carregado: "s-ok",
 };
 const ROTULO = {
   auto_aprovado: "aprovado pela nota", revisao_humana: "aguarda revisão", bloqueado: "bloqueado", aprovado: "aprovado por pessoa",
   rejeitado: "rejeitado", publicado: "publicado", paridade_ok: "paridade ok", paridade_divergente: "paridade divergente",
   arquivar_historico: "arquivar", eleger_oficial: "eleger oficial", linhagem_ok: "linhagem ok", aguardando_publicacao: "aguarda publicação",
+  convertido_com_ressalva: "com ressalva", nao_convertido: "pendente", nao_aplicavel: "não se aplica", carregado: "carregado (POC)",
+  SUCCESS: "concluída", FAILED: "falhou", CANCELED: "cancelada", TIMEDOUT: "tempo esgotado", RUNNING: "em execução", PENDING: "na fila", QUEUED: "na fila",
+  INTERNAL_ERROR: "falhou", TERMINATED: "encerrada",
 };
 const selo = (s) => s === null || s === undefined ? "" : `<span class="selo ${CLASSE_STATUS[s] || "s-neutro"}">${esc(ROTULO[s] || s)}</span>`;
 const nota = (n) => { if (n === null || n === undefined) return ""; const c = n >= 85 ? "var(--verde)" : n >= 60 ? "var(--ambar)" : "var(--rosa)"; return `<span class="nota"><span class="barra"><span style="width:${n}%;background:${c}"></span></span><b>${fmt(n)}</b></span>`; };
@@ -96,6 +100,7 @@ const PAGINAS = [
   { id: "publicacao", n: 6, t: "Publicar", s: "Pipeline, tabelas geradas e bundle para dev, hml e prd", f: pgPublicacao },
   { id: "semantica", n: 7, t: "Métricas e segurança", s: "Metric views, glossário e Section Access", f: pgSemantica },
   { id: "paridade", n: 8, t: "Paridade", s: "Os números batem com o Qlik?", f: pgParidade },
+  { id: "dashboards", n: 9, t: "Dashboards", s: "Pastas do Qlik recriadas como dashboards AI/BI sobre as metric views", f: pgDashboards },
   { g: "AJUSTES" },
   { id: "config", t: "Ajustes avançados", s: "Limites e regras que já vêm preenchidos; mude só se precisar", f: (el) => pgConfig(el, null, "avancado") },
   { g: "ACOMPANHAR" },
@@ -124,6 +129,13 @@ async function rota() {
   $("#conteudo").replaceChildren(alvo);
   try { await p.f(alvo, arg ? decodeURIComponent(arg) : null); }
   catch (e) { if (alvo.isConnected) alvo.innerHTML = explica("ERRO", esc(e.message), "laranja"); }
+  // com execução em andamento, telas de passos que ainda vão rodar mostram o resultado anterior
+  const r = EXEC && EXEC.rodando, atual = r && r.atual ? Number(r.atual.slice(0, 2)) : null;
+  if (alvo.isConnected && atual && p.n >= 3 && p.n >= atual && p.id !== "executar") {
+    const nota = document.createElement("div");
+    nota.innerHTML = explica("EXECUÇÃO EM ANDAMENTO", `O passo ${String(atual).padStart(2, "0")} está rodando. Esta tela ainda mostra o resultado da execução anterior e muda quando o passo ${String(p.n).padStart(2, "0")} terminar.`, "laranja");
+    alvo.prepend(nota.firstElementChild);
+  }
 }
 
 // ------------------------------------------------------------------ entradas (usadas em Como usar e Coleta)
@@ -143,6 +155,9 @@ const ENTRADAS = [
   { k: "apps", n: "Tabelas exportadas dos apps", f: "hypercube*.csv", ob: "Recomendado", usa: "Paridade N4 (08)",
     o: "Uma tabela simples exportada do app com dimensões e medidas: é o número que o negócio vê hoje.",
     como: "No app Qlik, montar uma tabela com as dimensões e medidas listadas em <code>hypercubes_exportados</code> e exportar como CSV (separador <code>;</code>, decimal <code>,</code>)." },
+  { k: "apps", n: "Pastas dos apps", f: "NomeDoApp_pastas.json", ob: "Opcional", usa: "Dashboards AI/BI (09)",
+    o: "As pastas (sheets) do app e, em cada uma, os objetos: tipo, título, dimensões, medidas mestras usadas e posição na grade.",
+    como: "Pela Engine API: <code>GetObjects</code> com tipo <code>sheet</code> e <code>GetProperties</code> de cada objeto. Formato: <code>{\"app\", \"pastas\": [{\"titulo\", \"objetos\": [{\"id\", \"tipo\", \"titulo\", \"dimensoes\", \"medidas\": [{\"ref\": \"qId\"}], \"posicao\"}]}]}</code>. Exemplo na amostra e em <code>docs/dashboards-aibi.md</code>." },
 ];
 const SEM_ARQUIVO = [
   ["Section Access", "Vem dentro do load script do app. Nada a enviar."],
@@ -172,8 +187,9 @@ function pgComoUsar(el) {
     passo(3, "Conferir a triagem", "Veja quantas tabelas lógicas entram no escopo e por quê. Se um limite não fizer sentido para o cliente (por exemplo, quantos dias sem atualizar é \"parado\"), ajuste em Ajustes avançados → Triagem e rode só o passo 03.", "Opcional: ajustes nos limites.", "Lista do que migrar, eleger, revisar, arquivar ou descartar.", ["#triagem", "Abrir Triagem"]) +
     passo(4, "Conferir a linhagem", "Cada medida do app é rastreada até a coluna da tabela de origem. É assim que se define o escopo mínimo: só entra o que sustenta as métricas em uso.", "Nada.", "Grafo, origens de cada métrica e alertas de semântica Qlik.", ["#linhagem", "Abrir Linhagem"]) +
     passo(5, "Revisar o código gerado", "Objetos com nota abaixo de 85, ou que falharam na validação, esperam você. Compare o script Qlik com o SQL gerado lado a lado. <b>Aprovar</b> libera para publicação. <b>Rejeitar</b> exige uma orientação, que volta para a IA quando o passo 05 rodar de novo.", "Sua decisão e, ao rejeitar, a orientação.", "Objetos liberados; histórico de quem decidiu.", ["#conversao", "Abrir Revisão"]) +
-    passo(6, "Publicar", "Rode os passos 06 a 08 (botão <b>Só 05 a 08</b> na tela Executar). A tela Publicar traz o <b>link do pipeline gerado</b>, de cada tabela no Catalog Explorer e o bundle para levar o mesmo código a dev, hml e prd.", "Nada.", "Pipeline no workspace (com link), tabelas silver e gold, bundle (.zip) e glossário para as Pages do Unity Catalog.", ["#publicacao", "Abrir Publicar"]) +
+    passo(6, "Publicar", "Rode os passos 06 a 09 (botão <b>Só 05 a 09</b> na tela Executar). A tela Publicar traz o <b>link do pipeline gerado</b>, de cada tabela no Catalog Explorer e o bundle para levar o mesmo código a dev, hml e prd.", "Nada.", "Pipeline no workspace (com link), tabelas silver e gold, bundle (.zip) e glossário para as Pages do Unity Catalog.", ["#publicacao", "Abrir Publicar"]) +
     passo(7, "Validar métricas, segurança e paridade", "Confira se as medidas viraram metric views, se cada perfil do Section Access vê o mesmo que via no Qlik, e se N1 a N4 estão verdes. Com tudo verde, o QVD correspondente pode ser desligado no Qlik.", "Nada.", "Semáforo por objeto e histórico da paridade.", ["#paridade", "Abrir Paridade"]) +
+    passo(8, "Revisar os dashboards", "Se você enviou o <code>_pastas.json</code> de um app, o passo 09 recria cada pasta como uma página de dashboard AI/BI, usando as mesmas medidas das metric views. O dashboard nasce como <b>rascunho</b>. O que não tem equivalente direto (mapas, gauges, extensões, medidas inline) aparece marcado na própria página.", "Opcional: <code>NomeDoApp_pastas.json</code>.", "Dashboard em rascunho no workspace (com link), situação de cada objeto e o <code>.lvdash.json</code> para versionar.", ["#dashboards", "Abrir Dashboards"]) +
     cartao("Quais arquivos enviar e onde ficam", tabelaEntradas(CTX.entrada)) +
     cartao("Palavras que aparecem no app", `<table class="dic"><tbody>
       <tr><td>Modo</td><td><b>Demonstração</b>: gera um ERP e QVDs fictícios e usa uma amostra pronta, para conhecer o fluxo sem dado do cliente. <b>Ambiente de desenvolvimento</b>: usa os arquivos enviados e as tabelas de origem do Lakehouse.</td></tr>
@@ -195,11 +211,12 @@ async function pgInicio(el) {
   const testes = v.paridade.reduce((a, b) => a + b.total, 0), testesok = v.paridade.reduce((a, b) => a + b.ok, 0);
 
   let prox;
-  if (!v.estados.length) prox = { t: "Rodar o fluxo pela primeira vez", d: "Confira os pré-requisitos, envie os arquivos e execute o fluxo completo.", h: "#prereqs", b: "Ver pré-requisitos" };
+  if (EXEC && EXEC.rodando) prox = { t: "Execução em andamento", d: `Passo ${esc((EXEC.rodando.atual || "").slice(0, 2)) || "–"} de ${EXEC.rodando.total}. Os números abaixo mudam quando ela terminar; revise depois.`, h: "#executar", b: "Acompanhar" };
+  else if (!v.estados.length) prox = { t: "Rodar o fluxo pela primeira vez", d: "Confira os pré-requisitos, envie os arquivos e execute o fluxo completo.", h: "#prereqs", b: "Ver pré-requisitos" };
   else if (PENDENTES) prox = { t: `Revisar ${PENDENTES} objeto(s) gerado(s) pela IA`, d: "Eles não atingiram a nota mínima ou falharam na validação. Aprove ou rejeite com orientação.", h: "#conversao", b: "Abrir revisão" };
   else if (testes && testesok < testes) prox = { t: `Investigar ${testes - testesok} teste(s) de paridade divergente(s)`, d: "Veja onde os números diferem do Qlik antes de liberar o objeto.", h: "#paridade", b: "Abrir paridade" };
   else if (pub) prox = { t: "Baixar o bundle e promover para dev", d: "Tudo validado. O bundle leva o mesmo código para dev, hml e prd.", h: "#publicacao", b: "Abrir publicação" };
-  else prox = { t: "Publicar os objetos aprovados", d: "Execute os passos 06 a 08 para gerar o pipeline, as metric views e a paridade.", h: "#executar", b: "Executar" };
+  else prox = { t: "Publicar os objetos aprovados", d: "Execute os passos 06 a 09 para gerar o pipeline, as metric views, a paridade e os dashboards.", h: "#executar", b: "Executar" };
 
   el.innerHTML = `
     <div class="proximo"><div><div class="rot">PRÓXIMO PASSO</div><div class="t">${prox.t}</div><div class="d">${prox.d}</div></div><a class="botao" href="${prox.h}">${prox.b}</a></div>
@@ -215,7 +232,7 @@ async function pgInicio(el) {
       ${[["inventário", tl], ["no escopo", tlm], ["convertidos", obj], ["publicados", pub], ["paridade ok", parok]].map(([r, n]) => `<div class="etapa"><div class="v">${fmt(n)}</div><div class="r">${r}</div></div>`).join("")}
     </div>`)}
     <div class="duas">
-      ${cartao("Última execução", v.ultima_execucao.length ? `<div class="linha-tempo">${v.ultima_execucao.map((p) => `<span class="chip ${p.status}">${esc(p.passo)} · ${fmt(p.segundos)}s</span>`).join("")}</div>
+      ${cartao("Última execução", v.ultima_execucao.length ? `<div class="linha-tempo">${v.ultima_execucao.map((p) => `<span class="chip ${p.status}">${esc(DESC_PASSO[p.passo] ? `${p.passo.slice(0, 2)} ${NOME_PASSO(p.passo)}` : p.passo.slice(0, 2) + " " + p.passo.slice(3).replace(/_/g, " "))} · ${fmt(p.segundos)}s</span>`).join("")}</div>
         <p style="font-size:12px;color:var(--cinza-2)">por ${esc(v.ultima_execucao[0].usuario)} · ${dataHora(v.ultima_execucao.at(-1).fim)}</p>` : `<div class="vazio">Nenhuma execução ainda.</div>`)}
       ${cartao("Revisão do código gerado", tabela(v.revisao, [{ t: "Situação", k: "status_revisao", f: selo }, { t: "Objetos", k: "n", num: 1 }, { t: "Nota média", k: "nota_media", num: 1 }]))}
     </div>
@@ -250,6 +267,10 @@ function pgDicionario(el) {
     ["Concatenate", "UNION ALL com colunas explícitas", "Campo ausente de um lado entra como nulo tipado."],
     ["Medida mestra / Set Analysis", "Metric view (Unity Catalog)", "Métrica governada, usada por AI/BI, Genie, Power BI e SQL com a mesma definição."],
     ["Section Access", "Row filter + tabela de acesso", "A regra vale para qualquer ferramenta, não só para o app."],
+    ["App Qlik (.qvf)", "Pipeline + metric views + dashboard", "No Qlik, o app junta load script, modelo em memória, itens mestres, Section Access e pastas. No Databricks, cada parte vai para o seu lugar: o script vira pipeline, o modelo vira tabelas Gold, os itens mestres viram metric views, o Section Access vira row filter e as pastas viram dashboard."],
+    ["App (painel) e pastas", "Dashboard AI/BI e páginas", "Os objetos consultam as metric views; a mesma medida mestra aparece com o mesmo número no dashboard, no Genie e no SQL."],
+    ["KPI, gráficos, tabela, tabela dinâmica", "Counter, bar/line/pie, table, pivot", "Recriados pelo passo 09 a partir das dimensões e medidas mestras de cada objeto."],
+    ["Filter pane e seleções", "Filtros da página", "No AI/BI o filtro age sobre os datasets que têm o campo; não há seleção associativa entre todas as tabelas do modelo."],
     ["Espaço / stream", "Catálogo e schema", "Organização e permissão por domínio."],
     ["Tarefa de recarga agendada", "Job (Lakeflow Jobs)", "Agendamento, dependências, alertas e histórico."],
     ["Monitoring apps / QMC", "System tables + tabelas de controle", "Uso, custo, execução e auditoria consultáveis em SQL."],
@@ -300,9 +321,15 @@ const DESCR = {
   "publicacao.agendamento_cron": "Agendamento do job D-1 gerado (Quartz).",
   "publicacao.fuso": "Fuso do agendamento.",
   "publicacao.ambientes": "catálogo.schema de bronze, silver e gold por ambiente (JSON).",
+  "dashboards.publicar": "Publica o dashboard ao final do passo 09, com a credencial de cada leitor (o row filter vale por usuário). Padrão: só rascunho.",
+  "dashboards.pasta": "Pasta do workspace onde os rascunhos ficam. Vazio = área de trabalho da execução.",
+  "dashboards.moeda": "Código da moeda dos valores monetários (ex.: BRL, USD).",
+  "dashboards.fator_altura": "Quantas linhas do AI/BI equivalem a uma linha da grade da pasta Qlik.",
+  "dashboards.marcar_pendencias": "Mostra na página um aviso no lugar de cada objeto não convertido.",
+  "dashboards.prefixo_nome": "Prefixo do nome dos dashboards gerados.",
   "entrada.pasta_inventario": "Subpasta do volume com o inventário de QVDs.",
   "entrada.pasta_scripts": "Subpasta com os load scripts (.qvs).",
-  "entrada.pasta_apps": "Subpasta com medidas mestras (.json) e tabelas exportadas dos apps (.csv).",
+  "entrada.pasta_apps": "Subpasta com medidas mestras e pastas dos apps (.json) e tabelas exportadas (.csv).",
   "entrada.pasta_qvd": "Subpasta com os QVDs ou só os cabeçalhos.",
 };
 const GRUPOS = { ambiente: "Ambiente", ia: "Inteligência artificial", triagem: "Triagem do inventário", conversao: "Conversão", revisao: "Revisão humana", paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação" };
@@ -323,7 +350,10 @@ async function pgEntrada(el) {
   const origemSalva = cfg.entrada.origem_arquivos || {};
   const tipoSalvo = ["upload", "workspace"].includes(origemSalva.tipo) ? origemSalva.tipo : "";
   const bronzeSalvo = cfg.ambiente.schema_bronze || "";
-  const estrategiaSalva = bronzeSalvo && cfg.ambiente.estrategia_ingestao !== "planejar" ? "existente" : "planejar";
+  const escopoSalvo = ["dados", "completo", "dashboards"].includes(cfg.ambiente.escopo) ? cfg.ambiente.escopo : "completo";
+  const estrategiaSalva = ["planejar", "existente", "qvd"].includes(cfg.ambiente.estrategia_ingestao) ? cfg.ambiente.estrategia_ingestao
+    : bronzeSalvo ? "existente" : "planejar";
+  const modeloSalvo = cfg.ambiente.schema_modelo || "";
   const escolha = (nome, valor, tit, desc, marcado) => `<label class="modo-entrada ${marcado ? "selecionado" : ""}"><input type="radio" name="${nome}" value="${valor}" ${marcado ? "checked" : ""}><span><b>${tit}</b><small>${desc}</small></span></label>`;
   const marcar = (nome) => el.querySelectorAll(`input[name="${nome}"]`).forEach((i) => i.closest("label").classList.toggle("selecionado", i.checked));
   const modoSalvo = ""; // cada abertura da Entrada exige escolha explícita do modo
@@ -332,9 +362,14 @@ async function pgEntrada(el) {
     ${escolha("modo-entrada", "demo", "Demonstração", "Usa uma amostra fictícia. Tudo fica em um único catálogo, com schemas próprios da demo.", modoSalvo === "demo")}
     ${escolha("modo-entrada", "cliente", "Ambiente de desenvolvimento", "Usa as exportações do Qlik e as tabelas de dados do cliente. Nenhum dado fictício é gerado.", modoSalvo === "cliente")}
     </div>`) + `<div id="entrada-destinos" hidden>
-    <div id="bloco-demo" hidden>${cartao("2. Catálogo da demonstração", `<label class="campo"><div class="n">Catálogo da demonstração</div><select id="catalogo-demo">${opcoesCatalogos(iso.catalogo_demo || sugerido)}</select><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label><div id="resumo-demo" aria-live="polite"></div>`)}</div>
+    ${cartao("2. O que migrar", `<div class="modos-entrada tres-opcoes">
+      ${escolha("escopo", "dados", "Fluxo de dados", "QVDs viram tabelas e pipeline, com as regras dos scripts, metric views e paridade. Passos 01 a 08.", escopoSalvo === "dados")}
+      ${escolha("escopo", "completo", "Fluxo de dados e dashboards", "Tudo do fluxo de dados e as pastas dos apps recriadas como dashboards AI/BI. Passos 01 a 09.", escopoSalvo === "completo")}
+      ${escolha("escopo", "dashboards", "Só dashboards", "O modelo (fatos e dimensões) já existe ou vem dos QVDs do app. Gera metric views, paridade das medidas e dashboards. Passos 01, 04, 07, 08 e 09.", escopoSalvo === "dashboards")}
+    </div><div id="exige-escopo" class="d" style="margin-top:10px"></div>`)}
+    <div id="bloco-demo" hidden>${cartao("3. Catálogo da demonstração", `<label class="campo"><div class="n">Catálogo da demonstração</div><select id="catalogo-demo">${opcoesCatalogos(iso.catalogo_demo || sugerido)}</select><div class="d">Sugestão: ${esc(sugerido || "um catálogo existente autorizado")}. Todo o exemplo fica neste catálogo. A limpeza preserva o catálogo e os demais projetos.</div></label><div id="resumo-demo" aria-live="polite"></div>`)}</div>
     <div id="bloco-dev" hidden>
-      ${cartao("2. Arquivos de entrada", `<p class="d">Arquivos exportados do Qlik: load scripts (.qvs, clássicos ou no padrão QDF), QVDs ou só os cabeçalhos (.qvd), medidas dos apps (_medidas.json) e tabelas exportadas (.csv). Eles ficam sempre numa área própria do acelerador, separada dos seus dados.</p>
+      ${cartao("3. Arquivos de entrada", `<p class="d">Arquivos exportados do Qlik: load scripts (.qvs, clássicos ou no padrão QDF), QVDs ou só os cabeçalhos (.qvd), medidas dos apps (_medidas.json) e tabelas exportadas (.csv). Eles ficam sempre numa área própria do acelerador, separada dos seus dados.</p>
         <div class="modos-entrada" id="escolha-origem">
           ${escolha("origem-arquivos", "workspace", "Já estão no Workspace", "Estão em um volume do Unity Catalog. O app consulta e <b>copia</b> para a área do acelerador; a origem é só leitura e nunca é movida ou alterada.", tipoSalvo === "workspace")}
           ${escolha("origem-arquivos", "upload", "Fazer upload", "Envie um .zip ou os arquivos soltos pelo navegador, depois que a área de entrada estiver pronta.", tipoSalvo === "upload")}
@@ -345,7 +380,7 @@ async function pgEntrada(el) {
           <label class="campo"><div class="n">Schema</div><select id="ws-sch"><option value="">Selecione o schema</option></select></label></div>
           <div class="duas"><label class="campo"><div class="n">Volume</div><select id="ws-vol"><option value="">Selecione o volume</option></select></label>
           <label class="campo"><div class="n">Subpasta (opcional)</div><input type="text" id="ws-sub" placeholder="Ex.: onda_1" autocomplete="off"></label></div>
-          <p class="d">Este catálogo é independente do catálogo dos dados (passo 3) e do catálogo da área de entrada abaixo.</p>
+          <p class="d">Este catálogo é independente do catálogo dos dados (passo 4) e do catálogo da área de entrada abaixo.</p>
         </div>
         ${legado ? `<div id="aviso-legado">${explica("ARQUIVOS ANTERIORES PRESERVADOS", `<code>${esc(legado)}</code>. A nova seleção não move, adota nem exclui esses arquivos. Se eles ainda forem necessários, use este caminho como origem para copiar para a área do acelerador.<div class="acoes" style="margin-top:8px"><button class="sec" type="button" id="usar-legado">Usar como origem para copiar</button></div>`, "laranja")}</div>` : ""}
         <h4>Área de entrada do acelerador</h4>
@@ -356,25 +391,56 @@ async function pgEntrada(el) {
         <p class="d" id="nota-continuar">Ao continuar, esta seleção é salva. Se a área de entrada ainda não existir, o acelerador cria os schemas e volumes próprios mostrados no resumo, incluindo a entrada <code>${esc(prefixoInst)}_dev_entrada.arquivos</code>. Nenhum dado é gerado nem copiado nesta ação.</p>
         <div id="retorno-entrada" aria-live="polite"></div>`)}
       <div id="area-arquivos"></div>
-      ${cartao("3. Dados a reprocessar", `<p class="d">Esta escolha é separada dos arquivos do passo 2. Os arquivos enviados ou copiados são insumos do Qlik (scripts, cabeçalhos e medidas): <b>eles não carregam linhas como tabelas Bronze</b>. Aqui você informa onde estão os dados que serão reprocessados.</p>
-        <div class="modos-entrada">
-          ${escolha("estrategia", "planejar", "Planejar a ingestão", "Ainda não há dados no Bronze. O acelerador entrega triagem, linhagem e a especificação de ingestão (passos 03 a 05). Ele <b>não ingere dados nem executa conectores</b>, e a publicação e a paridade ficam de fora.", estrategiaSalva === "planejar")}
-          ${escolha("estrategia", "existente", "Tabelas já estão no Databricks", "As tabelas já foram carregadas por outra ingestão. Informe o catálogo e o schema onde elas estão.", estrategiaSalva === "existente")}
-        </div>
-        <div id="campos-existente" ${estrategiaSalva === "existente" ? "" : "hidden"}>
-          <div class="duas"><label class="campo"><div class="n">Catálogo dos dados</div><select id="dados-cat">${opcoesCatalogos("")}</select></label>
-          <label class="campo"><div class="n">Schema dos dados</div><select id="dados-sch"><option value="">Selecione o schema</option></select></label></div>
-          <p class="d">Escolher o schema informa onde procurar. Os nomes das tabelas ainda precisam bater com o mapeamento validado nas etapas seguintes; não basta indicar qualquer schema.</p>
+      ${cartao("4. De onde vêm os dados", `<p class="d" id="nota-estrategia"></p>
+        <div class="modos-entrada tres-opcoes" id="opcoes-estrategia"></div>
+        <div id="campos-existente" hidden>
+          <div class="duas"><label class="campo"><div class="n" id="rotulo-dados-cat">Catálogo dos dados</div><select id="dados-cat">${opcoesCatalogos("")}</select></label>
+          <label class="campo"><div class="n" id="rotulo-dados-sch">Schema dos dados</div><select id="dados-sch"><option value="">Selecione o schema</option></select></label></div>
+          <p class="d" id="nota-existente"></p>
         </div>`)}
     </div>
     <details class="opcoes-entrada" id="entrada-avancada"><summary>Onda e responsável técnico (opcional)</summary>
       <div class="duas"><label class="campo"><div class="n">Onda de migração</div><input type="text" id="onda-entrada" value="${esc(cfg.ambiente.onda || "onda_1")}"></label><label class="campo"><div class="n">Responsável técnico</div><input type="text" id="dono-entrada" value="${esc(cfg.ambiente.dono || "")}"></label></div></details>
-    ${cartao(`<span id="num-conf">4</span>. Conferência final`, `<p class="d">Revise o que será usado antes de executar. A conferência só vale para a seleção e os arquivos atuais: qualquer mudança de seleção, upload ou cópia exige revisar de novo.</p><div class="acoes"><button id="revisar-entrada" type="button">Revisar arquivos</button></div><div id="conferencia-entrada" aria-live="polite"></div>`)}
+    ${cartao(`<span id="num-conf">5</span>. Leitura, validação e linhagem`, `<p class="d">O app lê os scripts, os cabeçalhos dos QVDs e os JSONs, monta a linhagem prevista e confere se há tudo o que o escopo escolhido precisa. Só dá para executar sem bloqueios. Qualquer mudança de seleção, upload ou cópia exige ler de novo.</p><div class="acoes"><button id="revisar-entrada" type="button">Ler e validar os arquivos</button></div><div id="conferencia-entrada" aria-live="polite"></div>`)}
     <div id="limpeza-demo"></div></div>`;
 
   const modo = () => el.querySelector('input[name="modo-entrada"]:checked')?.value || "";
   const tipo = () => el.querySelector('input[name="origem-arquivos"]:checked')?.value || "";
-  const estrategia = () => el.querySelector('input[name="estrategia"]:checked')?.value || "planejar";
+  const escopo = () => el.querySelector('input[name="escopo"]:checked')?.value || "completo";
+  const estrategia = () => el.querySelector('input[name="estrategia"]:checked')?.value || (escopo() === "dashboards" ? "qvd" : "planejar");
+  const EXIGE = {
+    dados: "Envie: inventário de QVDs (.csv), os scripts .qvs da cadeia (extração, transformação e app), os cabeçalhos ou QVDs e, se quiser metric views e paridade N4, o <code>_medidas.json</code> e os hypercubes.",
+    completo: "Envie tudo do fluxo de dados e, para cada app, o <code>NomeDoApp_medidas.json</code> e o <code>NomeDoApp_pastas.json</code>.",
+    dashboards: "Envie o script do app (.qvs), o <code>NomeDoApp_medidas.json</code>, o <code>NomeDoApp_pastas.json</code> e, se o modelo vier dos QVDs, os QVDs completos que o app lê.",
+  };
+  const OPCOES_ESTRATEGIA = {
+    dados: [["planejar", "Planejar a ingestão", "Sem dados no Databricks. Gera triagem, linhagem e a especificação de ingestão (03 a 05), sem publicar."],
+            ["existente", "Tabelas já estão no Databricks", "Outra ingestão (ex.: Lakeflow Connect) já carregou as origens. Informe catálogo e schema."],
+            ["qvd", "Carregar os QVDs como tabelas (POC)", "Os QVDs de extração enviados completos viram o Bronze, na área do acelerador. Bom para começar antes da ingestão real."]],
+    dashboards: [["existente", "O modelo já está no Databricks", "Fatos e dimensões já publicados (por exemplo, por uma migração anterior). Informe catálogo e schema; nada é escrito lá."],
+                 ["qvd", "Carregar os QVDs do app como modelo (POC)", "Os QVDs que o app lê, enviados completos, viram as tabelas do modelo na área do acelerador."]],
+  };
+  OPCOES_ESTRATEGIA.completo = OPCOES_ESTRATEGIA.dados;
+  let estrategiaAtual = estrategiaSalva;
+  const desenharEstrategias = () => {
+    const opcoes = OPCOES_ESTRATEGIA[escopo()];
+    if (!opcoes.some(([v]) => v === estrategiaAtual)) estrategiaAtual = opcoes[0][0];
+    sel("opcoes-estrategia").innerHTML = opcoes.map(([v, t, d]) => escolha("estrategia", v, t, d, v === estrategiaAtual)).join("");
+    const dash = escopo() === "dashboards";
+    sel("nota-estrategia").innerHTML = dash ? "Os dashboards consultam as metric views, que leem as tabelas do modelo. Escolha de onde vêm essas tabelas."
+      : "Os arquivos do passo 3 são insumos do Qlik (scripts, cabeçalhos e medidas). Aqui você escolhe de onde vêm as linhas que serão reprocessadas.";
+    sel("rotulo-dados-cat").textContent = dash ? "Catálogo do modelo" : "Catálogo dos dados";
+    sel("rotulo-dados-sch").textContent = dash ? "Schema do modelo (fatos e dimensões)" : "Schema dos dados";
+    sel("nota-existente").textContent = dash ? "Cada QVD que o app lê precisa de uma tabela com o mesmo nome normalizado (FatoCustoAssistencial.qvd → fato_custo_assistencial). A leitura confere isso antes de liberar."
+      : "Escolher o schema informa onde procurar. Os nomes das tabelas ainda precisam bater com o mapeamento validado nas etapas seguintes.";
+    sel("campos-existente").hidden = estrategiaAtual !== "existente";
+    sel("exige-escopo").innerHTML = EXIGE[escopo()];
+    el.querySelectorAll('input[name="estrategia"]').forEach((i) => i.onchange = () => {
+      estrategiaAtual = i.value; marcar("estrategia"); sel("campos-existente").hidden = estrategiaAtual !== "existente";
+      invalidar();
+      if (estrategiaAtual === "existente" && !restauradoDados) { restauradoDados = true; aplicarDados(escopo() === "dashboards" ? modeloSalvo : bronzeSalvo).catch(erroAviso); }
+    });
+  };
   const sel = (id) => $("#" + id, el);
   const garantirOpcao = (s, valor, rotulo) => { if (valor && ![...s.options].some((o) => o.value === valor)) s.insertAdjacentHTML("beforeend", `<option value="${esc(valor)}">${esc(rotulo)}</option>`); s.value = valor || ""; };
   const comCarga = async (fn) => { carregando++; try { return await fn(); } finally { carregando--; } };
@@ -426,6 +492,7 @@ async function pgEntrada(el) {
     if (estrito && carregando) throw new Error("Aguarde concluir a consulta dos catálogos antes de continuar.");
     const nova = clone(cfg);
     nova.ambiente.modo = m;
+    nova.ambiente.escopo = escopo();
     nova.ambiente.onda = sel("onda-entrada").value.trim() || "onda_1";
     nova.ambiente.dono = sel("dono-entrada").value.trim() || null;
     nova.isolamento.versao_interface = 2;
@@ -450,13 +517,14 @@ async function pgEntrada(el) {
       if (vol) caminho = vol + (sub ? "/" + sub : "");
     }
     nova.entrada.origem_arquivos = { tipo: t || null, caminho };
-    const e = estrategia();
+    const e = estrategia(), dash = escopo() === "dashboards";
     nova.ambiente.estrategia_ingestao = e;
+    nova.ambiente.schema_bronze = null; nova.ambiente.schema_modelo = null;
     if (e === "existente") {
       const cat = sel("dados-cat").value, sch = sel("dados-sch").value;
-      if (estrito && (!cat || !sch)) throw new Error("Selecione o catálogo e o schema onde as tabelas de dados já estão.");
-      nova.ambiente.schema_bronze = cat && sch ? `${cat}.${sch}` : null;
-    } else nova.ambiente.schema_bronze = null;
+      if (estrito && (!cat || !sch)) throw new Error(dash ? "Selecione o catálogo e o schema onde as tabelas do modelo já estão." : "Selecione o catálogo e o schema onde as tabelas de dados já estão.");
+      if (cat && sch) nova.ambiente[dash ? "schema_modelo" : "schema_bronze"] = `${cat}.${sch}`;
+    }
     return nova;
   };
   const salvar = async () => {
@@ -470,7 +538,7 @@ async function pgEntrada(el) {
     if (modo() !== "cliente") return "";
     const t = tipo();
     if (!t) return cartao("Arquivos de entrada", '<div class="zona desabilitada" aria-disabled="true"><div class="g">Escolha acima como os arquivos chegam</div><div>A área de upload ou de cópia aparece depois de continuar.</div></div>');
-    return cartao(t === "upload" ? "Enviar arquivos do Qlik" : "Copiar arquivos do Workspace", `<div class="zona desabilitada" aria-disabled="true"><div class="g">${t === "upload" ? "Confirme a área de entrada para habilitar o upload" : "Confirme a origem e a área de entrada para consultar a cópia"}</div><div>Clique em <b>Continuar</b> no passo 2. ${t === "upload" ? "O envio aparece aqui, antes da conferência final." : "O app consulta a origem e mostra o que será copiado, antes de qualquer gravação."}</div></div>`);
+    return cartao(t === "upload" ? "Enviar arquivos do Qlik" : "Copiar arquivos do Workspace", `<div class="zona desabilitada" aria-disabled="true"><div class="g">${t === "upload" ? "Confirme a área de entrada para habilitar o upload" : "Confirme a origem e a área de entrada para consultar a cópia"}</div><div>Clique em <b>Continuar</b> no passo 3. ${t === "upload" ? "O envio aparece aqui, antes da conferência final." : "O app consulta a origem e mostra o que será copiado, antes de qualquer gravação."}</div></div>`);
   };
   const invalidarConferencia = () => {
     seqConf++; ENTRADA_CONFERIDA = null;
@@ -634,14 +702,20 @@ async function pgEntrada(el) {
       if (!ativo()) return;
       const vazio = dev && !(r.total > 0);
       const liberar = r.ok && !vazio;
-      const dados = !dev ? "" : estrategia() === "existente" ? `Dados a reprocessar: tabelas já no Databricks, em <code>${esc(cfg.ambiente.schema_bronze || "")}</code>.` : "Dados a reprocessar: ingestão apenas planejada (sem dados no Bronze); a execução vai até o plano de ingestão.";
-      sel("conferencia-entrada").innerHTML = `<h4>${esc(r.ambiente?.modo_rotulo)} · ${fmt(r.total)} arquivo(s) encontrado(s)</h4><p class="d">${dados}</p><p class="d">Esta lista confere destino e arquivos; não comprova que a cadeia de scripts está completa nem que o Bronze foi carregado. A etapa 04 informa se faltam produtores.</p>` +
+      const e = estrategia(), dash = escopo() === "dashboards";
+      const dados = !dev ? "Dados: gerados pela demonstração." : e === "qvd" ? (dash ? "Modelo: os QVDs do app viram tabelas na área do acelerador (POC)." : "Bronze: os QVDs de extração viram tabelas na área do acelerador (POC).")
+        : e === "existente" ? `${dash ? "Modelo" : "Dados"} já no Databricks, em <code>${esc((dash ? cfg.ambiente.schema_modelo : cfg.ambiente.schema_bronze) || "")}</code>.`
+        : "Dados: ingestão apenas planejada; a execução vai até o plano de ingestão.";
+      const an = r.analise || { requisitos: [], apps: [], scripts: [], qvds: [], passos: [] };
+      sel("conferencia-entrada").innerHTML = `<h4>${esc(r.ambiente?.modo_rotulo)} · ${esc(an.escopo_rotulo || "")} · ${fmt(r.total)} arquivo(s)</h4><p class="d">${dados} Passos que vão rodar: <b>${(an.passos || []).map((x) => x.slice(0, 2)).join(", ")}</b>.</p>` +
+        desenharAnalise(an) +
         (r.recursos ? tabela(r.recursos, [{ t: "Schema ou volume", k: "nome", f: (x) => `<code>${esc(x)}</code>` }, { t: "Finalidade", k: "finalidade" }, { t: "Situação", k: "estado" }]) : "") +
-        tabela(r.arquivos, [{ t: "Arquivo", k: "caminho" }, { t: "Bytes", k: "bytes", num: 1 }, { t: "Modificado", k: "modificado", f: dataHora }], { vazio: dev ? "Nenhum arquivo na entrada. Envie ou copie os arquivos no passo 2 e revise de novo." : "Nenhum arquivo ainda. Na demo, a amostra só será gerada quando você executar." }) +
-        (r.avisos || []).map((x) => explica("ATENÇÃO", esc(x), "laranja")).join("") + (r.bloqueios || []).map((x) => explica("EXECUÇÃO BLOQUEADA", esc(x), "laranja")).join("") +
+        `<details><summary>${fmt(r.total)} arquivo(s) na entrada</summary>${tabela(r.arquivos, [{ t: "Arquivo", k: "caminho" }, { t: "Bytes", k: "bytes", num: 1 }, { t: "Modificado", k: "modificado", f: dataHora }], { vazio: dev ? "Nenhum arquivo na entrada. Envie ou copie os arquivos no passo 3 e leia de novo." : "Nenhum arquivo ainda. Na demo, a amostra só será gerada quando você executar." })}</details>` +
+        (r.avisos || []).map((x) => explica("ATENÇÃO", esc(x), "laranja")).join("") + (r.bloqueios || []).filter((x) => !x.startsWith("Entrada incompleta:")).map((x) => explica("EXECUÇÃO BLOQUEADA", esc(x), "laranja")).join("") +
         (vazio ? explica("PACOTE VAZIO", "Não é possível aprovar uma entrada sem arquivos no ambiente de desenvolvimento.", "laranja") : "") +
         (liberar ? '<label class="check"><input type="checkbox" id="confirmar-entrada"><span>Conferi o modo, os destinos e a lista de arquivos. Confirmo esta entrada para a execução.</span></label><a class="botao" href="#executar">Continuar para execução</a>' : "");
       if (liberar) sel("confirmar-entrada").onchange = (ev) => { if (ticket === seqConf) ENTRADA_CONFERIDA = ev.target.checked ? { conferencia_id: r.conferencia_id, confirmado: true } : null; };
+      desenharGrafo(sel("conferencia-entrada"));
       if (!dev) pgLimpezaDemo(sel("limpeza-demo"), salvar);
     } catch (erro) { if (ativo()) sel("conferencia-entrada").innerHTML = explica("NÃO FOI POSSÍVEL REVISAR", esc(erro.message), "laranja"); }
     finally { if (ticket === seqConf) botao.disabled = false; }
@@ -654,11 +728,11 @@ async function pgEntrada(el) {
     const dev = modo() === "cliente";
     sel("entrada-destinos").hidden = false;
     sel("bloco-demo").hidden = dev; sel("bloco-dev").hidden = !dev;
-    sel("num-conf").textContent = dev ? "4" : "3";
+    sel("num-conf").textContent = dev ? "5" : "4";
     sel("campos-workspace").hidden = !dev || tipo() !== "workspace";
     if (dev) {
       if (!restauradoOrigem && tipo() === "workspace") { restauradoOrigem = true; aplicarOrigem(origemSalva.caminho).catch(erroAviso); }
-      if (!restauradoDados && estrategia() === "existente") { restauradoDados = true; aplicarDados(bronzeSalvo).catch(erroAviso); }
+      if (!restauradoDados && estrategia() === "existente") { restauradoDados = true; aplicarDados(escopo() === "dashboards" ? modeloSalvo : bronzeSalvo).catch(erroAviso); }
     }
     desenharPrevia();
   });
@@ -667,11 +741,8 @@ async function pgEntrada(el) {
     invalidar();
     if (tipo() === "workspace" && !restauradoOrigem) { restauradoOrigem = true; aplicarOrigem(origemSalva.caminho).catch(erroAviso); }
   });
-  el.querySelectorAll('input[name="estrategia"]').forEach((i) => i.onchange = () => {
-    marcar("estrategia"); sel("campos-existente").hidden = estrategia() !== "existente";
-    invalidar();
-    if (estrategia() === "existente" && !restauradoDados) { restauradoDados = true; aplicarDados(bronzeSalvo).catch(erroAviso); }
-  });
+  el.querySelectorAll('input[name="escopo"]').forEach((i) => i.onchange = () => { marcar("escopo"); restauradoDados = false; desenharEstrategias(); invalidar(); });
+  desenharEstrategias();
   for (const id of ["catalogo-demo", "catalogo-entrada", "catalogo-saida"]) sel(id).addEventListener("change", alterar);
   sel("ws-cat").addEventListener("change", () => { invalidar(); carregarSchemas("ws-cat", "ws-sch", "", "Selecione o schema").catch(erroAviso); });
   sel("ws-sch").addEventListener("change", () => { invalidar(); carregarVolumes("").catch(erroAviso); });
@@ -687,6 +758,36 @@ async function pgEntrada(el) {
     sel("campos-workspace").scrollIntoView({ block: "nearest" });
   };
   invalidar();
+}
+
+// ------------------------------------------------------------------ leitura dos arquivos (Entrada, passo 5)
+function desenharAnalise(an) {
+  const icone = { ok: "✓", aviso: "!", bloqueio: "✕" };
+  const req = an.requisitos || [];
+  const bloq = req.filter((x) => x.nivel === "bloqueio"), av = req.filter((x) => x.nivel === "aviso"), ok = req.filter((x) => x.nivel === "ok");
+  const lista = (itens, cls) => `<ul class="requisitos">${itens.map((x) => `<li class="${cls}"><span class="ic">${icone[x.nivel]}</span><span><b>${esc(x.item)}</b> · ${esc(x.mensagem)}</span></li>`).join("")}</ul>`;
+  const papel = { extract: "extração", transform: "transformação", app: "app" };
+  const arquivo = { completo: "completo", cabecalho: "só cabeçalho", ausente: "não enviado", invalido: "inválido" };
+  return (bloq.length ? explica(`FALTA ALGO PARA EXECUTAR · ${bloq.length}`, lista(bloq, "bloqueio"), "laranja")
+      : explica("PRONTO PARA EXECUTAR", "A entrada tem tudo o que o escopo escolhido precisa.")) +
+    (av.length ? `<details ${bloq.length ? "" : "open"}><summary>${av.length} aviso(s): dá para executar, mas vale saber</summary>${lista(av, "aviso")}</details>` : "") +
+    (ok.length ? `<details><summary>${ok.length} item(ns) conferido(s)</summary>${lista(ok, "ok")}</details>` : "") +
+    ((an.apps || []).length ? `<h4>Apps encontrados</h4>` + tabela(an.apps, [{ t: "App", k: "app", f: (x, l) => `<b>${esc(x)}</b>${l.titulo && l.titulo !== x ? `<br><span class="d">${esc(l.titulo)}</span>` : ""}` },
+        { t: "Script", k: "script", f: (x) => x ? "✓" : "falta" }, { t: "Medidas mestras", k: "medidas", num: 1, f: (x) => x == null ? "falta" : fmt(x) },
+        { t: "Pastas", k: "pastas", num: 1, f: (x) => x == null ? "–" : fmt(x) }, { t: "Objetos", k: "objetos", num: 1 }, { t: "QVDs lidos", k: "qvds_lidos" },
+        { t: "Section Access", k: "section_access", f: (x) => x ? "sim" : "não" }]) : "") +
+    ((an.scripts || []).length ? `<details><summary>${an.scripts.length} script(s) lidos</summary>${tabela(an.scripts, [{ t: "Script", k: "script" }, { t: "Papel", k: "papel", f: (x) => papel[x] || x }, { t: "Grava", k: "produz" }, { t: "Lê", k: "le" }, { t: "Complexidade", k: "classe" }, { t: "Alertas", k: "alertas", num: 1 }])}</details>` : "") +
+    ((an.qvds || []).length ? `<details><summary>${an.qvds.length} QVD(s) na cadeia</summary>${tabela(an.qvds, [{ t: "QVD", k: "qvd" }, { t: "Gravado por", k: "produtor", f: (x) => x ? esc(x) : '<span style="color:var(--rosa)">ninguém</span>' }, { t: "Camada", k: "camada" }, { t: "Vira", k: "destino", f: (x) => x ? `<code>${esc(x)}</code>` : "–" }, { t: "Arquivo", k: "arquivo", f: (x) => arquivo[x] || x }, { t: "Linhas", k: "registros", num: 1, f: (x) => fmt(x) }])}</details>` : "") +
+    (an.mermaid ? cartao("Linhagem prevista", `<p class="d" style="margin-top:0">Montada só com os arquivos, antes de executar. Cilindro = tabela de origem · retângulo = QVD (bege = extração) · hexágono = app · roxo = dashboard AI/BI · vermelho tracejado = QVD sem script que o grave.</p><pre class="mermaid">${esc(an.mermaid)}</pre>`) : "");
+}
+
+async function desenharGrafo(alvo) {
+  if (!alvo.querySelector(".mermaid")) return;
+  try {
+    const m = (await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")).default;
+    m.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict" });
+    await m.run({ nodes: alvo.querySelectorAll(".mermaid") });
+  } catch (e) { /* sem acesso ao CDN: fica o texto do grafo */ }
 }
 
 function pgLimpezaDemo(el, salvar) {
@@ -749,7 +850,7 @@ async function pgConfig(el, _arg, parte = "avancado") {
     return `<label class="campo"><div class="n">${k}</div><div class="d">${esc(DESCR[id] || "")}</div>${inp}</label>`;
   };
   const AVANCADOS = { ia: "Inteligência artificial", triagem: "Triagem do inventário", conversao: "Conversão", revisao: "Revisão humana",
-                      paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação", entrada: "Nomes das pastas de entrada" };
+                      paridade: "Paridade", seguranca: "Segurança", publicacao: "Publicação", dashboards: "Dashboards AI/BI", entrada: "Nomes das pastas de entrada" };
   const avancado = (g) => Object.entries(cfg[g] || {}).filter(([k]) => !(g === "entrada" && k === "volume")).map(([k, v]) => campoAvancado(g, k, v)).join("");
 
   const htmlEssencial = explica("O QUE PREENCHER AQUI", `Escolha o <b>modo</b>. No desenvolvimento, diga também <b>onde estão as tabelas de origem</b>. A <b>pasta de entrada</b> e a <b>onda</b> já vêm preenchidas: mude só se precisar. O resto (limites de triagem, nota mínima, tolerâncias da paridade) fica em <a href="#config">Ajustes avançados</a>.`) +
@@ -914,39 +1015,45 @@ async function pgColeta(el, opts = {}) {
 }
 
 // ------------------------------------------------------------------ executar
+const ESTADO_PASSO = { SUCCESS: "concluído", FAILED: "falhou", UPSTREAM_FAILED: "não rodou: um passo anterior falhou", CANCELED: "cancelado",
+  TIMEDOUT: "tempo esgotado", EXCLUDED: "não selecionado", DISABLED: "desabilitado", RUNNING: "em execução", PENDING: "na fila", QUEUED: "na fila", BLOCKED: "aguardando" };
 const DESC_PASSO = {
   "01_preparar_ambiente": ["Preparar ambiente", "Schemas, volume, tabelas de controle e tags."],
-  "02_simular_ambiente_qlik": ["Simular Qlik", "Só no modo demo: ERP fictício e QVDs reais para teste."],
+  "02_simular_ambiente_qlik": ["Simular Qlik ou carregar QVDs", "Na demo, gera um ERP e QVDs fictícios. No desenvolvimento, só roda para carregar os QVDs enviados como tabelas (POC)."],
   "03_inventario_triagem": ["Inventário e triagem", "Agrupa QVDs em tabelas lógicas e decide o destino de cada uma."],
   "04_linhagem": ["Linhagem", "Lê scripts e cabeçalhos: grafo, complexidade, linhagem por campo e por métrica."],
   "05_conversao_ia": ["Conversão com IA", "Gera, valida e dá nota a cada objeto. Nota baixa vai para revisão."],
   "06_publicar": ["Publicar", "Bundle e pipeline só com o que foi aprovado."],
   "07_semantica_seguranca": ["Métricas e segurança", "Metric views, glossário e Section Access como row filter."],
   "08_paridade": ["Paridade", "N1 volume, N2 somas, N3 linha a linha, N4 métricas contra o app."],
+  "09_dashboards_aibi": ["Dashboards", "Pastas do Qlik viram dashboards AI/BI em rascunho, sobre as metric views."],
 };
 async function pgExecutar(el) {
   if (CTX.erro_isolamento) {
     el.innerHTML = explica("EXECUÇÃO BLOQUEADA", esc(CTX.erro_isolamento), "laranja") + '<a class="botao" href="#entrada">Configurar e conferir Entrada de dados</a>';
     return;
   }
-  const soPlanejar = CTX.modo !== "demo" && CTX.estrategia_ingestao === "planejar";
-  const SO_COM_DADOS = ["06_publicar", "07_semantica_seguranca", "08_paridade"];
-  const permitidos = CTX.passos.filter(p => (CTX.modo === "demo" || p !== "02_simular_ambiente_qlik") && !(soPlanejar && SO_COM_DADOS.includes(p)));
+  const soPlanejar = CTX.modo !== "demo" && CTX.estrategia === "planejar";
+  const SO_COM_DADOS = ["06_publicar", "07_semantica_seguranca", "08_paridade", "09_dashboards_aibi"];
+  const permitidos = CTX.passos_permitidos || CTX.passos.filter(p => (CTX.modo === "demo" || p !== "02_simular_ambiente_qlik") && !(soPlanejar && SO_COM_DADOS.includes(p)));
+  const motivoFora = (p) => soPlanejar && SO_COM_DADOS.includes(p) ? "Indisponível: precisa das tabelas de dados já no Databricks."
+    : p === "02_simular_ambiente_qlik" && CTX.modo !== "demo" ? "Só roda na demonstração ou quando os QVDs são carregados como tabelas."
+    : `Fora do escopo escolhido (${esc(CTX.escopo_rotulo || "")}). Troque em Entrada de dados.`;
   const sel = new Set(permitidos);
   let iniciando = false;
   const desenhar = () => {
     $("#passos", el).innerHTML = CTX.passos.map((p, i) => `<label class="passo ${sel.has(p) ? "sel" : ""}"><input type="checkbox" data-p="${p}" ${sel.has(p) ? "checked" : ""} ${permitidos.includes(p) ? "" : "disabled"}>
-      <div class="t">${String(i + 1).padStart(2, "0")} · ${soPlanejar && p.startsWith("05") ? "Plano de ingestão" : DESC_PASSO[p][0]}</div><div class="d">${soPlanejar && p.startsWith("05") ? "Só gera o plano e a especificação de ingestão. Não chama o modelo de IA nem publica." : soPlanejar && SO_COM_DADOS.includes(p) ? "Indisponível: precisa das tabelas de dados já no Databricks." : DESC_PASSO[p][1]}</div></label>`).join("");
+      <div class="t">${String(i + 1).padStart(2, "0")} · ${soPlanejar && p.startsWith("05") ? "Plano de ingestão" : DESC_PASSO[p][0]}</div><div class="d">${soPlanejar && p.startsWith("05") ? "Só gera o plano e a especificação de ingestão. Não chama o modelo de IA nem publica." : !permitidos.includes(p) ? motivoFora(p) : p === "02_simular_ambiente_qlik" && CTX.modo !== "demo" ? "Carrega os QVDs enviados como tabelas na área do acelerador (POC)." : DESC_PASSO[p][1]}</div></label>`).join("");
     $("#passos", el).querySelectorAll("input").forEach((i) => i.onchange = () => { i.checked ? sel.add(i.dataset.p) : sel.delete(i.dataset.p); desenhar(); });
   };
   el.innerHTML = `<div id="andamento"></div>` +
-    (soPlanejar ? explica("INGESTÃO APENAS PLANEJADA", "Os dados ainda não estão no Bronze. Os passos 01, 03, 04 e 05 estão disponíveis: o 05 só gera o plano e a especificação de ingestão, sem chamar o modelo de IA e sem publicar. Publicação, métricas e paridade (06 a 08) ficam bloqueadas até as tabelas existirem no Databricks. Para mudar isso, altere os dados a reprocessar na Entrada de dados.", "laranja") : "") +
-    explica("DICA", soPlanejar ? "Execute a análise e o plano antes de escolher o mecanismo de carga. Nenhuma conexão com o Oracle, ingestão de dados ou publicação é iniciada neste modo." : `Na primeira vez, rode os passos disponíveis. Depois de aprovar ou rejeitar objetos na revisão, rode só <b>05 a 08</b> (rejeitados são reconvertidos com a sua orientação). Mudou a triagem? Rode <b>03</b>. Só uma execução roda por vez: enquanto ela estiver em andamento, o botão fica travado e o progresso aparece aqui e no topo de todas as telas.`) +
+    (soPlanejar ? explica("INGESTÃO APENAS PLANEJADA", "Os dados ainda não estão no Bronze. Os passos 01, 03, 04 e 05 estão disponíveis: o 05 só gera o plano e a especificação de ingestão, sem chamar o modelo de IA e sem publicar. Publicação, métricas, paridade e dashboards (06 a 09) ficam bloqueados até as tabelas existirem no Databricks. Para mudar isso, altere os dados a reprocessar na Entrada de dados.", "laranja") : "") +
+    explica("DICA", soPlanejar ? "Execute a análise e o plano antes de escolher o mecanismo de carga. Nenhuma conexão com o Oracle, ingestão de dados ou publicação é iniciada neste modo." : `Na primeira vez, rode os passos disponíveis. Depois de aprovar ou rejeitar objetos na revisão, rode só <b>05 a 09</b> (rejeitados são reconvertidos com a sua orientação). Mudou a triagem? Rode <b>03</b>. Só uma execução roda por vez: enquanto ela estiver em andamento, o botão fica travado e o progresso aparece aqui e no topo de todas as telas.`) +
     cartao("Passos", `<div class="passos" id="passos"></div>
       <div class="acoes" style="margin-top:14px">
-        <div><b>Modo: ${(CTX.modo === "demo" ? "Demonstração" : "Ambiente de desenvolvimento")}</b> · catálogo <code>${esc(CTX.catalogo)}</code><br><a href="#entrada">Trocar destino ou conferir arquivos na Entrada de dados</a></div>
+        <div><b>Modo: ${(CTX.modo === "demo" ? "Demonstração" : "Ambiente de desenvolvimento")} · ${esc(CTX.escopo_rotulo || "")}</b> · catálogo <code>${esc(CTX.catalogo)}</code><br><a href="#entrada">Trocar destino ou conferir arquivos na Entrada de dados</a></div>
         <div style="width:200px"><input type="text" id="onda" placeholder="onda salva em Entrada de dados" title="Lote da migração em andamento; vai como tag em tudo que for criado"></div>
-        <button id="tudo" class="sec">Selecionar disponíveis</button><button id="pos" class="sec">${soPlanejar ? "Só plano (05)" : "Só 05 a 08"}</button><button id="ir">Executar selecionados</button>
+        <button id="tudo" class="sec">Selecionar disponíveis</button><button id="pos" class="sec">${soPlanejar ? "Só plano (05)" : "Só 05 a 09"}</button><button id="ir">Executar selecionados</button>
         <span id="motivo-trava" style="font-size:12.5px;color:var(--cinza-2)"></span>
       </div>`) +
     cartao("Execuções recentes", `<div id="runs" class="vazio">Carregando…</div>`, "atualiza a cada 10 segundos");
@@ -975,7 +1082,7 @@ async function pgExecutar(el) {
         <div class="acoes"><span style="font-size:13px">há ${duracao(Date.now() - r.inicio)}${r.inicio_atual ? ` · neste passo há ${duracao(Date.now() - r.inicio_atual)}` : ""}</span>
           <a class="botao sec" href="${r.url}" target="_blank">Ver no Lakeflow Jobs</a><button class="rosa" id="cancelar">Cancelar</button></div></div>
       <div class="barra-prog"><span style="width:${pct}%"></span></div>
-      <div class="trilha">${r.tarefas.map((t) => { const c = classe(t); return `<span class="et ${c}" title="${esc(t.estado || "")}">${icone(c)} ${esc(t.passo.slice(0, 2))} ${esc(NOME_PASSO(t.passo))}${t.segundos && c === "ok" ? ` · ${t.segundos}s` : ""}</span>`; }).join("")}</div>
+      <div class="trilha">${r.tarefas.map((t) => { const c = classe(t); return `<span class="et ${c}" title="${esc(ESTADO_PASSO[t.estado] || t.estado || "")}">${icone(c)} ${esc(t.passo.slice(0, 2))} ${esc(NOME_PASSO(t.passo))}${t.segundos && c === "ok" ? ` · ${t.segundos}s` : ""}${t.tentativas > 1 ? ` · ${t.tentativas}ª tentativa` : ""}</span>`; }).join("")}</div>
       <div style="font-size:12.5px;color:var(--cinza-2);margin-top:10px">${r.concluidas} de ${r.total} passos concluídos · execução ${r.run_id}. Pode navegar pelo app: o progresso continua no topo da tela.</div>
       ${fila.length ? `<div class="explica laranja" style="margin:12px 0 0"><div class="rot">TAMBÉM NA FILA</div>${fila.length} execução(ões) esperando esta terminar: ${fila.map((f) => f.run_id).join(", ")}. <button class="sec" id="cancelar-fila" style="margin-left:8px">Cancelar as da fila</button></div>` : ""}
     </div>`;
@@ -1013,8 +1120,11 @@ async function pgExecutar(el) {
     alvo.innerHTML = runs.length ? tabela(runs, [
       { t: "Execução", k: "run_id", f: (x, l) => `<a href="${l.url}" target="_blank">${x}</a>` },
       { t: "Início", k: "inicio", f: dataHora }, { t: "Situação", k: "estado", f: selo },
-      { t: "Parâmetros", k: "parametros", f: (p) => esc(Object.entries(p || {}).filter(([k]) => k !== "execucao_id").map(([k, v]) => `${k}=${v}`).join(" · ")) },
-      { t: "Passos", k: "tarefas", f: (t) => `<div class="linha-tempo">${t.map((x) => `<span class="chip ${x.estado}" title="${x.estado}">${x.passo.slice(0, 2)}${x.segundos ? ` · ${x.segundos}s` : ""}</span>`).join("")}</div>` },
+      { t: "O que rodou", k: "parametros", f: (p) => {
+          p = p || {};
+          const tipo = p.apenas_preparar === "true" ? "Só preparação" : p.modo === "demo" ? "Demonstração" : p.modo === "cliente" ? "Desenvolvimento" : "–";
+          return `<b>${tipo}</b>${p.onda ? `<br><span style="font-size:12px;color:var(--cinza-2)">onda ${esc(p.onda)}</span>` : ""}`; } },
+      { t: "Passos", k: "tarefas", f: (t) => `<div class="linha-tempo">${t.filter((x) => !["EXCLUDED", "DISABLED"].includes(x.estado)).map((x) => `<span class="chip ${x.estado}" title="${esc(NOME_PASSO(x.passo))}: ${esc(ESTADO_PASSO[x.estado] || x.estado || "")}">${x.passo.slice(0, 2)}${x.segundos ? ` · ${x.segundos}s` : ""}</span>`).join("")}</div>` },
     ]) : `<div class="vazio">Nenhuma execução ainda.</div>`;
   };
   carregarRuns(); timer = setInterval(carregarRuns, 10000);
@@ -1049,17 +1159,16 @@ async function pgTriagem(el) {
 // ------------------------------------------------------------------ linhagem
 async function pgLinhagem(el) {
   const l = await api("/api/linhagem");
-  el.innerHTML = explica("COMO LER O GRAFO", "Cilindro = tabela do banco de origem · retângulo = QVD (cor indica a camada de destino: bronze, silver ou gold) · hexágono = app Qlik. Cada QVD intermediário deixa de existir: vira uma tabela ou materialized view no Lakehouse.") +
+  el.innerHTML = explica("COMO LER O GRAFO", "Cilindro = tabela do banco de origem · retângulo = QVD (cor indica a camada de destino: bronze, silver ou gold) · hexágono = app Qlik · roxo = dashboard AI/BI gerado no passo 09. Cada QVD intermediário deixa de existir: vira uma tabela ou materialized view no Lakehouse.") +
     cartao("Grafo de linhagem", l.mermaid ? `<pre class="mermaid">${esc(l.mermaid)}</pre>` : `<div class="vazio">Execute o passo 04.</div>`) +
     cartao("De cada métrica até a origem", tabela(l.medidas, [{ t: "App", k: "app" }, { t: "Medida no Qlik", k: "medida_qlik" }, { t: "Metric view", k: "metric_view" }, { t: "Medida", k: "medida_databricks" }, { t: "Conversão", k: "status_conversao", f: selo }, { t: "Tabelas gold", k: "tabelas_gold" }, { t: "Colunas de origem", k: "colunas_origem" }]), "o escopo mínimo da migração") +
     `<div class="duas">${cartao("Complexidade dos scripts", tabela(l.scripts, [{ t: "Script", k: "script" }, { t: "Papel", k: "papel" }, { t: "Linhas", k: "linhas", num: 1 }, { t: "Score", k: "score", num: 1, f: (x) => fmt(x, 1) }, { t: "Classe", k: "classe" }, { t: "Alertas", k: "alertas", num: 1 }]))}
      ${cartao("Destino de cada QVD", tabela(l.qvds, [{ t: "QVD", k: "qvd" }, { t: "Camada", k: "camada_destino" }, { t: "Objeto no Lakehouse", k: "objeto_destino" }]))}</div>` +
+    ((l.paineis || []).length ? cartao("Do dashboard até a métrica", `<p class="d" style="margin-top:0">${l.paineis.map((p) => `${p.url ? `<a href="${p.url}" target="_blank">${esc(p.nome || p.app)}</a>` : esc(p.nome || p.app)}: ${fmt(p.convertidos + p.com_ressalva)} de ${fmt(p.objetos)} objetos`).join(" · ")}</p>` +
+      tabela((l.widgets || []).filter((w) => w.widget), [{ t: "Pasta", k: "pasta" }, { t: "Objeto Qlik", k: "titulo", f: (x, o) => esc(x || o.objeto_id) }, { t: "Widget", k: "widget", f: (x) => `<code>${esc(x)}</code>` },
+        { t: "Metric view", k: "metric_view" }, { t: "Medidas", k: "medidas" }, { t: "Dimensões", k: "dimensoes" }]), "cada widget aponta para a metric view e para as medidas mestras do Qlik") : "") +
     cartao("Alertas de semântica", tabela(l.alertas, [{ t: "Script", k: "script" }, { t: "Tipo", k: "tipo" }, { t: "Detalhe", k: "detalhe" }]), "pontos onde o Qlik se comporta diferente do SQL");
-  if (l.mermaid) {
-    const m = (await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")).default;
-    m.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict" });
-    await m.run({ querySelector: ".mermaid" });
-  }
+  await desenharGrafo(el);
 }
 
 // ------------------------------------------------------------------ conversão
@@ -1126,7 +1235,7 @@ async function pgPublicacao(el) {
   el.innerHTML = explica("O QUE O PASSO 06 FAZ", "Junta só os objetos liberados (pela nota ou por uma pessoa) e cria um <b>pipeline declarativo</b> no workspace com eles. Gera também um <b>Databricks Asset Bundle</b> com o mesmo código, para levar a dev, hml e prd. Objetos que dependem de algo pendente esperam a próxima publicação.") +
     `<div class="proximo"><div><div class="rot">PIPELINE GERADO</div>
         <div class="t">${pl ? `${fmt(pl.objetos)} objeto(s) · ${selo(pl.estado === "COMPLETED" ? "ok" : pl.estado)}` : "Ainda não gerado"}</div>
-        <div class="d">${pl ? `Última publicação em ${dataHora(pl.ts)}. Abra para ver o grafo de dependências, a qualidade de cada tabela e o histórico de execuções.` : "Aprove os objetos na revisão e execute os passos 06 a 08."}</div></div>
+        <div class="d">${pl ? `Última publicação em ${dataHora(pl.ts)}. Abra para ver o grafo de dependências, a qualidade de cada tabela e o histórico de execuções.` : "Aprove os objetos na revisão e execute os passos 06 a 09."}</div></div>
       <div class="acoes">${pl ? `<a class="botao" href="${pl.url}" target="_blank">Abrir pipeline</a>${pl.url_execucao ? `<a class="botao sec" style="background:transparent;color:#fff;border-color:#fff" href="${pl.url_execucao}" target="_blank">Última execução</a>` : ""}` : `<a class="botao" href="#executar">Executar</a>`}</div></div>` +
     `<div class="kpis"><div class="kpi"><div class="v">${pub.length}</div><div class="r">objetos publicados</div></div>
       <div class="kpi"><div class="v">${Math.max(0, c.objetos.length - pub.length)}</div><div class="r">aguardando liberação</div></div>
@@ -1134,7 +1243,7 @@ async function pgPublicacao(el) {
     cartao("Onde encontrar o que foi gerado", `<table><tbody>
       <tr><td><b>Pipeline</b></td><td>${pl ? `<a href="${pl.url}" target="_blank">${esc(pl.pipeline_id)}</a>` : "–"}</td><td>Grafo, qualidade e execuções das tabelas silver e gold.</td></tr>
       <tr><td><b>Tabelas gold</b></td><td><a href="${p.schema_gold_url}" target="_blank">${esc(CTX.catalogo)}.${esc(CTX.prefixo)}_gold</a></td><td>No Catalog Explorer: colunas com descrição, linhagem e permissões.</td></tr>
-      <tr><td><b>Job do acelerador</b></td><td><a href="${p.job_url}" target="_blank">${esc(CTX.job_id)}</a></td><td>Histórico de execuções dos passos 01 a 08.</td></tr>
+      <tr><td><b>Job do acelerador</b></td><td><a href="${p.job_url}" target="_blank">${esc(CTX.job_id)}</a></td><td>Histórico de execuções dos passos 01 a 09.</td></tr>
       <tr><td><b>Arquivos gerados</b></td><td><a href="${p.volume_url}" target="_blank">volume arquivos/saida</a></td><td>Bundle e glossário, também disponíveis para download abaixo.</td></tr>
     </tbody></table>`) +
     cartao("Tabelas e views geradas", tabela(tabelas, [
@@ -1177,6 +1286,28 @@ async function pgParidade(el) {
     cartao("Histórico", tabela(p.historico, [{ t: "Execução", k: "ts_execucao", f: dataHora }, { t: "Testes", k: "testes", num: 1 }, { t: "Ok", k: "ok", num: 1 }]));
 }
 
+// ------------------------------------------------------------------ dashboards
+async function pgDashboards(el) {
+  const d = await api("/api/dashboards");
+  const pct = (x) => x == null ? "–" : `${fmt(100 * x, 0)}%`;
+  const estado = { criado: "criado", atualizado: "atualizado", sem_mudancas: "sem mudanças", preservado_edicao_manual: "editado no workspace (preservado)", falhou: "falhou" };
+  el.innerHTML = explica("COMO FUNCIONA", "Cada app com <code>_pastas.json</code> vira um dashboard AI/BI e cada pasta vira uma página. Os objetos usam as <b>metric views</b> do passo 07, então Custo, Glosa % ou Sinistralidade saem com a mesma definição validada na paridade. A conversão não usa IA: o que não tem equivalente seguro fica marcado na página. O dashboard nasce como <b>rascunho</b>; se alguém editar o rascunho no workspace, o passo 09 não sobrescreve e só grava o JSON novo para comparação.") +
+    (d.paineis.length ? "" : explica("NADA GERADO AINDA", "Envie o <code>NomeDoApp_pastas.json</code> na Entrada de dados e execute os passos 07 e 09. Sem esse arquivo, o passo 09 termina sem criar nada.", "laranja")) +
+    d.paineis.map((p) => cartao(`${esc(p.nome || p.app)} <span class="sub">${esc(estado[p.estado] || p.estado || "")}</span>`,
+      `<div class="kpis" style="margin-bottom:12px">
+        <div class="kpi"><div class="v">${fmt(p.objetos)}</div><div class="r">objetos nas pastas do Qlik</div></div>
+        <div class="kpi"><div class="v">${fmt(p.convertidos)}</div><div class="r">convertidos</div></div>
+        <div class="kpi"><div class="v">${fmt(p.com_ressalva)}</div><div class="r">com ressalva</div></div>
+        <div class="kpi ${p.pendentes ? "alerta" : ""}"><div class="v">${fmt(p.pendentes)}</div><div class="r">pendentes</div></div>
+        <div class="kpi"><div class="v">${pct(p.cobertura)}</div><div class="r">cobertura</div></div></div>
+      <div class="acoes">${p.url ? `<a class="botao" href="${p.url}" target="_blank">Abrir o rascunho</a>` : ""}${p.url_publicado ? `<a class="botao sec" href="${p.url_publicado}" target="_blank">Abrir o publicado</a>` : ""}
+        <span style="font-size:12.5px;color:var(--cinza-2)">${p.publicado_em ? `Publicado em ${dataHora(p.publicado_em)}, com a credencial de cada leitor.` : "Rascunho. Para publicar, revise e use <b>Publish</b> no dashboard; deixe desmarcado <i>Embed credentials</i> para o row filter valer por usuário."}</span></div>` +
+      tabela(d.objetos.filter((o) => o.app === p.app), [{ t: "Pasta", k: "pasta" }, { t: "Objeto Qlik", k: "titulo", f: (x, o) => `<b>${esc(x || o.objeto_id)}</b>` }, { t: "Tipo Qlik", k: "tipo_qlik", f: (x) => `<code>${esc(x)}</code>` },
+        { t: "Widget AI/BI", k: "widget", f: (x) => x ? `<code>${esc(x)}</code>` : "–" }, { t: "Metric view", k: "metric_view" }, { t: "Situação", k: "status", f: selo }, { t: "Teste", k: "teste", f: selo }, { t: "Observação", k: "observacao" }]))).join("") +
+    (d.paineis.length ? `<div class="acoes"><a class="botao sec" href="/api/download/dashboards">Baixar os .lvdash.json</a><span style="font-size:12.5px;color:var(--cinza-2)">Para versionar ou levar a outro workspace. As metric views são referenciadas com catálogo e schema deste ambiente; ajuste o <code>asset_name</code> dos datasets antes de importar em hml ou prd.</span></div>` +
+      explica("IDENTIDADE VISUAL DO QLIK", "O dashboard sai com o tema padrão do acelerador. Para aproximar cores, fontes, formatos e títulos do painel original, use o prompt de <code>docs/prompt-identidade-visual-qlik.md</code> com o JSON baixado aqui e o tema do app Qlik. Antes de aplicar, rode <code>python src/qlik_dashboard.py conferir</code>: ele recusa mudanças em datasets, consultas, campos ou tipos de widget.") : "");
+}
+
 // ------------------------------------------------------------------ mapa dos dados
 const GRUPOS_CTRL = [
   ["Inventário e triagem (passo 03)", (n) => n.startsWith("inv_")],
@@ -1184,6 +1315,7 @@ const GRUPOS_CTRL = [
   ["Conversão e documentação (passos 05 e 06)", (n) => /^(conv_|doc_coluna|qual_)/.test(n)],
   ["Métricas e segurança (passo 07)", (n) => /^(sem_|gov_|doc_glossario)/.test(n)],
   ["Paridade (passo 08)", (n) => /^(par_|baseline_)/.test(n)],
+  ["Dashboards (passo 09)", (n) => n.startsWith("dash_")],
   ["Governança e auditoria (todos os passos e o app)", (n) => ["evento", "execucao_passo", "unidade_status", "aprovacao"].includes(n)],
 ];
 
@@ -1260,13 +1392,18 @@ async function pgDiario(el) {
 
 // ------------------------------------------------------------------ início
 (async () => {
+  montarMenu((location.hash.slice(1) || "entrada").split("/")[0]);
+  $("#conteudo").innerHTML = '<div class="vazio">Carregando…</div>';
   try {
     CTX = await api("/api/contexto");
     if (!location.hash) location.hash = "entrada";
     $("#contexto").innerHTML = `${esc(CTX.usuario)}<br>${esc(CTX.catalogo)} · ${esc(CTX.prefixo)}_* · job <a href="${CTX.job_url}" target="_blank">${CTX.job_id}</a>`;
     $("#rodape-menu").innerHTML = `Controle: <span class="mono">${esc(CTX.schema_ctrl)}</span><br>Modelo: ${esc(CTX.endpoint)}`;
     api("/api/visao").then((v) => { PENDENTES = v.pendentes || 0; montarMenu((location.hash.slice(1) || "inicio").split("/")[0]); }).catch(() => {});
-  } catch (e) { avisar(e.message, true); }
+  } catch (e) {
+    $("#conteudo").innerHTML = explica("NÃO FOI POSSÍVEL ABRIR O ACELERADOR", esc(e.message) + "<br>Recarregue a página. Se continuar, confira em Pré-requisitos o warehouse, o catálogo e o job do app.", "laranja");
+    return;
+  }
   window.addEventListener("hashchange", rota);
   rota();
   vigiarExecucao(); setInterval(vigiarExecucao, 5000);

@@ -20,6 +20,7 @@
 # MAGIC <tr style="background:#F5F7F8;"><td style="padding:10px 14px;font-weight:600;">06 Publicar</td><td style="padding:10px 14px;">Bundle e pipeline só com o que foi aprovado (pela nota ou por pessoa); dependentes de pendentes esperam</td><td style="padding:10px 14px;">Aprovações</td><td style="padding:10px 14px;">bundle_gerado, saida/*_bundle.zip, silver e gold</td></tr>
 # MAGIC <tr><td style="padding:10px 14px;font-weight:600;">07 Métricas e segurança</td><td style="padding:10px 14px;">Medidas mestras viram metric views; glossário para as Pages do UC; Section Access vira row filter com teste por perfil</td><td style="padding:10px 14px;">Export de medidas</td><td style="padding:10px 14px;">mv_*, sem_medida, doc_glossario, gov_*</td></tr>
 # MAGIC <tr style="background:#F5F7F8;"><td style="padding:10px 14px;font-weight:600;">08 Paridade</td><td style="padding:10px 14px;">N1 volume, N2 somas, N3 hash de linha, N4 métricas contra o hypercube, com histórico</td><td style="padding:10px 14px;">QVDs e hypercubes</td><td style="padding:10px 14px;">par_historico, par_resultado</td></tr>
+# MAGIC <tr><td style="padding:10px 14px;font-weight:600;">09 Dashboards</td><td style="padding:10px 14px;">Pastas dos apps viram páginas de um dashboard AI/BI sobre as metric views, em rascunho, sem IA</td><td style="padding:10px 14px;">_pastas.json e metric views</td><td style="padding:10px 14px;">dash_painel, dash_objeto, saida/dashboards</td></tr>
 # MAGIC </table>
 # MAGIC </div>
 
@@ -52,12 +53,12 @@
 # COMMAND ----------
 # MAGIC %md
 # MAGIC ### Lógica da migração
-# MAGIC O planejamento é de trás para frente: parte das métricas que o negócio usa, rastreia cada uma até a coluna de origem e define o escopo mínimo de fontes e scripts (passos 03 e 04). A construção é de frente para trás, porque não existe métrica sem origem: bronze, silver, gold e metric view (passos 05 a 07). A paridade fecha o ciclo comparando cada camada com o Qlik (passo 08).
+# MAGIC O planejamento é de trás para frente: parte das métricas que o negócio usa, rastreia cada uma até a coluna de origem e define o escopo mínimo de fontes e scripts (passos 03 e 04). A construção é de frente para trás, porque não existe métrica sem origem: bronze, silver, gold e metric view (passos 05 a 07). A paridade fecha o ciclo comparando cada camada com o Qlik (passo 08), e as pastas dos apps viram dashboards AI/BI sobre as metric views (passo 09).
 # MAGIC
 # MAGIC ### Como usar
 # MAGIC **Pelo app `qlik-acelerador`** (recomendado): pré-requisitos, configuração, envio dos arquivos, execução, revisão do código gerado, publicação, paridade e diário, sem abrir notebook.
-# MAGIC **Pelo job `<app>-fluxo`** (ex.: `qlik-acelerador-fluxo`): parâmetros `catalogo`, `prefixo_schema`, `onda`, `modo`, `modelo`. Para rodar só alguns passos, use *Run now with different settings*.
-# MAGIC **Pelos notebooks**: rodar 01 a 08 em ordem, em serverless. Widgets com os mesmos parâmetros do job.
+# MAGIC **Pelo job `<app>-fluxo`** (ex.: `qlik-acelerador-fluxo`): parâmetros `catalogo`, `prefixo_schema`, `onda`, `modo`, `modelo`, `warehouse_id`. Para rodar só alguns passos, use *Run now with different settings*.
+# MAGIC **Pelos notebooks**: rodar 01 a 09 em ordem, em serverless. Widgets com os mesmos parâmetros do job.
 # MAGIC
 # MAGIC ### Configuração
 # MAGIC Padrões em `config/acelerador.yml`. O app grava alterações em `/Volumes/<catalogo>/<prefixo>_ctrl/arquivos/config/acelerador.json`, que tem prioridade. Parâmetros do job têm prioridade sobre os dois para catálogo, prefixo, onda e modo.

@@ -152,7 +152,8 @@ def listar(d, ext):
     return sorted(f for f in os.listdir(d) if f.lower().endswith(ext)) if os.path.exists(d) else []
 
 entrada = {"inventário (.csv)": listar(DIR_INVENT, ".csv"), "scripts (.qvs)": listar(DIR_SCRIPTS, ".qvs"),
-           "medidas de app (_medidas.json)": listar(DIR_APPS, "_medidas.json"), "QVDs ou cabeçalhos (.qvd)": listar(DIR_QVD, ".qvd")}
+           "medidas de app (_medidas.json)": listar(DIR_APPS, "_medidas.json"),
+           "pastas de app (_pastas.json)": listar(DIR_APPS, "_pastas.json"), "QVDs ou cabeçalhos (.qvd)": listar(DIR_QVD, ".qvd")}
 for k, v in entrada.items():
     print(f"{k:32s} {len(v):4d}  {', '.join(v[:5])}{' ...' if len(v) > 5 else ''}")
 if MODO == "demo":

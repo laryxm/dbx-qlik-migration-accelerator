@@ -20,6 +20,11 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("08_paridade")
+
+# COMMAND ----------
+
 # DBTITLE 1,Baseline: QVD para Delta
 if MODO == "cliente" and AMB.get("estrategia_ingestao") == "planejar":
     raise ValueError("Ingestão apenas planejada: paridade bloqueada. Carregue e mapeie as origens no Bronze antes de executar o passo 08.")
@@ -35,7 +40,9 @@ TOL_REL, TOL_ABS = PAR["tolerancia_relativa"], PAR["tolerancia_absoluta"]
 _colunas_lin = set(spark.table(f"{C}.lin_qvd").columns)
 _arquivo_qvd = "coalesce(q.qvd_fisico, q.qvd)" if "qvd_fisico" in _colunas_lin else "q.qvd"
 _versao_final = "coalesce(q.versao_final, true)" if "versao_final" in _colunas_lin else "true"
-alvos = [r.asDict() for r in spark.sql(f"""
+# Só dashboards: não há objetos convertidos (passo 05). O modelo vem pronto ou dos próprios QVDs,
+# então N1 a N3 não se aplicam; vale a N4, medidas contra os hypercubes do app.
+alvos = [] if not spark.catalog.tableExists(f"{C}.conv_objeto") else [r.asDict() for r in spark.sql(f"""
     SELECT q.qvd, {_arquivo_qvd} AS qvd_fisico, q.objeto_destino FROM {C}.lin_qvd q
     JOIN {C}.conv_objeto c ON c.origem_qvd = q.qvd AND c.status = 'ok'
     JOIN {C}.unidade_status u ON u.tipo = 'objeto' AND u.unidade = c.nome AND u.estado IN ('publicado', 'paridade_ok', 'paridade_divergente')

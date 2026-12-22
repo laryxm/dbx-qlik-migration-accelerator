@@ -210,6 +210,17 @@ def chamar_modelo_detalhado(endpoint, mensagens, max_tokens=16000, temperature=N
 PENSAMENTO = None
 
 
+ROTA_GATEWAY = {}   # endpoint -> nome no Unity Gateway, depois que o workspace recusar o pay-per-token
+
+
+def nome_gateway(endpoint):
+    """Nome do serviço no Unity Gateway: três partes já valem; 'databricks-claude-x' vira 'system.ai.claude-x'."""
+    if endpoint.count(".") == 2:
+        return endpoint
+    base = endpoint[len("databricks-"):] if endpoint.startswith("databricks-") else endpoint
+    return f"system.ai.{base}"
+
+
 def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
     import requests
     from databricks.sdk import WorkspaceClient
@@ -217,13 +228,24 @@ def _invocar(endpoint, mensagens, max_tokens, temperature, timeout):
     h = w.config.authenticate()
     if callable(h):
         h = h()
-    r = requests.post(f"{w.config.host.rstrip('/')}/serving-endpoints/{endpoint}/invocations",
-                      headers={**h, "Content-Type": "application/json"},
-                      json={"messages": mensagens, "max_tokens": max_tokens,
-                            **({"temperature": temperature} if temperature is not None else {}),
-                            **({"thinking": {"type": PENSAMENTO}} if PENSAMENTO else {})},
-                      timeout=timeout)
-    r.raise_for_status()
+    host = w.config.host.rstrip("/")
+    cab = {**h, "Content-Type": "application/json"}
+    corpo_req = {"messages": mensagens, "max_tokens": max_tokens,
+                 **({"temperature": temperature} if temperature is not None else {}),
+                 **({"thinking": {"type": PENSAMENTO}} if PENSAMENTO else {})}
+    servico = ROTA_GATEWAY.get(endpoint) or (endpoint if endpoint.count(".") == 2 else None)
+    if servico is None:
+        r = requests.post(f"{host}/serving-endpoints/{endpoint}/invocations", headers=cab, json=corpo_req, timeout=timeout)
+        if r.status_code == 403 and "unity gateway" in r.text.lower():
+            # workspaces novos desligam o pay-per-token direto e exigem o Unity Gateway
+            servico = ROTA_GATEWAY[endpoint] = nome_gateway(endpoint)
+            print(f"{endpoint}: pay-per-token desligado neste workspace; usando o Unity Gateway ({servico}).")
+    if servico is not None:
+        r = requests.post(f"{host}/ai-gateway/mlflow/v1/chat/completions", headers=cab,
+                          json={**corpo_req, "model": servico}, timeout=timeout)
+    if r.status_code >= 400:
+        detalhe = (r.text or "")[:600]
+        raise RuntimeError(f"Modelo {servico or endpoint} recusou a chamada ({r.status_code}): {detalhe}")
     corpo = r.json()
     c = corpo["choices"][0]["message"]["content"]
     if isinstance(c, list):

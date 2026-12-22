@@ -12,6 +12,11 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("03_inventario_triagem")
+
+# COMMAND ----------
+
 # DBTITLE 1,Parâmetros de triagem (vêm da configuração; editáveis pelo app)
 def sql_lista(xs):
     return ", ".join("'" + x.replace("'", "''") + "'" for x in xs)

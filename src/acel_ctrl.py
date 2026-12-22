@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 ESTADOS = ["descoberto", "triado", "descartado", "arquivado", "linhagem_ok", "convertido", "revisao_humana",
            "bloqueado", "auto_aprovado", "aprovado", "rejeitado", "publicado", "paridade_ok",
-           "paridade_divergente", "desligado_no_qlik"]
+           "paridade_divergente", "desligado_no_qlik", "carregado"]
 
 DDL = {
     "evento": """ts TIMESTAMP, execucao_id STRING, onda STRING, passo STRING, nivel STRING,

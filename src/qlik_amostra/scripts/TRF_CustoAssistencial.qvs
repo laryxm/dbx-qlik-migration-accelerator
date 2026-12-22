@@ -46,6 +46,25 @@ L, Laboratório
 M, Médico Cooperado
 ];
 
+// coordenadas da sede de cada regional (ponto decimal no INLINE, convertido com Num#)
+[MapRegionalLat]:
+MAPPING LOAD CD_REGIONAL, Num#(NR_LATITUDE, '', '.') as NR_LATITUDE INLINE [
+CD_REGIONAL, NR_LATITUDE
+CAP, -19.9167
+NOR, -16.7350
+SUL, -22.2300
+AGR, -18.9186
+];
+
+[MapRegionalLon]:
+MAPPING LOAD CD_REGIONAL, Num#(NR_LONGITUDE, '', '.') as NR_LONGITUDE INLINE [
+CD_REGIONAL, NR_LONGITUDE
+CAP, -43.9345
+NOR, -43.8617
+SUL, -45.9364
+AGR, -48.2772
+];
+
 ///$tab Fato
 [Custo]:
 LOAD
@@ -93,7 +112,10 @@ LOAD CD_PROCEDIMENTO, [Grupo Procedimento]
 Resident [Procedimento];
 
 Left Join ([Custo])
-LOAD CD_BENEFICIARIO, CD_PLANO, CD_CONTRATO, CD_REGIONAL
+LOAD
+    CD_BENEFICIARIO, CD_PLANO, CD_CONTRATO, CD_REGIONAL,
+    ApplyMap('MapRegionalLat', CD_REGIONAL, Null())   as NR_LATITUDE,
+    ApplyMap('MapRegionalLon', CD_REGIONAL, Null())   as NR_LONGITUDE
 FROM [$(vG.QVDPath)$(vL.Extract)EXT_Beneficiario.qvd] (qvd);
 
 Left Join ([Custo])

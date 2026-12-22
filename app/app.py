@@ -22,6 +22,8 @@ from databricks.sdk.errors import NotFound
 from threading import RLock
 import isolamento as iso
 import ciclo_vida
+import qlik_dashboard as qd
+import qlik_entrada as qe
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -34,7 +36,7 @@ ENDPOINT = os.environ.get("SERVING_ENDPOINT", "")
 
 PASTAS_PADRAO = {"inventario": "inventario", "scripts": "scripts", "apps": "apps", "qvd": "qvd"}
 PASSOS = ["01_preparar_ambiente", "02_simular_ambiente_qlik", "03_inventario_triagem", "04_linhagem",
-          "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade"]
+          "05_conversao_ia", "06_publicar", "07_semantica_seguranca", "08_paridade", "09_dashboards_aibi"]
 
 w = WorkspaceClient()
 
@@ -156,8 +158,10 @@ def ambiente_ativo(cfg=None):
     cfg = cfg if cfg is not None else config_efetiva()
     try:
         estrategia = cfg.get("ambiente", {}).get("estrategia_ingestao")
-        if estrategia not in (None, "planejar", "existente"):
-            raise ValueError("Escolha Planejar a ingestão ou Tabelas já estão no Databricks.")
+        escopo = qe.escopo_de(cfg)
+        if estrategia is not None and estrategia not in qe.ESTRATEGIAS[escopo]:
+            raise ValueError(f"No escopo {qe.ESCOPOS[escopo]}, escolha de onde vêm os dados: "
+                             + ", ".join({"planejar": "planejar a ingestão", "existente": "tabelas já no Databricks", "qvd": "carregar os QVDs como tabelas"}[x] for x in qe.ESTRATEGIAS[escopo]) + ".")
         return iso.resolver_ambiente(cfg, CATALOGO_INSTALACAO, PREFIXO)
     except ValueError as erro:
         raise HTTPException(409, str(erro)) from erro
@@ -176,7 +180,7 @@ def dirs() -> dict:
     return ambiente_ativo()["pastas"]
 
 
-def conferir_entrada(cfg=None):
+def conferir_entrada(cfg=None, incluir_analise=False):
     a = ambiente_ativo(cfg)
     # Falha de autenticação/permissão NÃO significa catálogo ou pasta vazia.
     try:
@@ -204,19 +208,115 @@ def conferir_entrada(cfg=None):
         rel["ok"] = False
     # Configuração e objetos visíveis também fazem parte da conferência.
     import hashlib
+    if incluir_analise:
+        rel["analise"] = analisar_entrada(cfg, arquivos)
+        rel["bloqueios"] = list(rel["bloqueios"]) + [f"Entrada incompleta: {b}" for b in rel["analise"]["bloqueios"]]
+        rel["ok"] = rel["ok"] and rel["analise"]["ok"]
     rel["manifesto_id"] = rel["conferencia_id"]
     rel["conferencia_id"] = hashlib.sha256(json.dumps({"arquivos": rel["conferencia_id"], "config": cfg if cfg is not None else config_efetiva(),
                                                      "schemas": sorted(schemas, key=lambda x: x["table_schema"])}, sort_keys=True).encode()).hexdigest()
     return rel
 
 
+def ler_inicio(caminho: str, n: int = 262144) -> bytes:
+    """Primeiros bytes de um arquivo do volume (Range na Files API): o cabeçalho do QVD sem baixar as linhas."""
+    import requests
+    from urllib.parse import quote
+    h = w.config.authenticate()
+    h = h() if callable(h) else h
+    r = requests.get(f"{w.config.host.rstrip('/')}/api/2.0/fs/files{quote(caminho)}",
+                     headers={**h, "Range": f"bytes=0-{n - 1}"}, timeout=60)
+    r.raise_for_status()
+    return r.content[:n]
+
+
+def estrategia_de(cfg):
+    amb = (cfg or {}).get("ambiente", {}) or {}
+    if amb.get("modo") == "demo":
+        return "qvd" if qe.escopo_de(cfg) == "dashboards" else "existente"
+    return amb.get("estrategia_ingestao") or ("existente" if amb.get("schema_bronze") else "planejar")
+
+
+def analisar_entrada(cfg=None, arquivos=None):
+    """Lê scripts, JSONs e o início dos QVDs e valida, para o escopo escolhido, se dá para executar."""
+    cfg = cfg if cfg is not None else config_efetiva()
+    a = ambiente_ativo(cfg)
+    escopo, estrategia = qe.escopo_de(cfg), estrategia_de(cfg)
+    amb = cfg.get("ambiente", {}) or {}
+    if arquivos is None:
+        arquivos = iso.listar_sdk(w.files, a["entrada"])
+    scripts, jsons, qvds, csvs = {}, {}, {}, []
+
+    def ler(f):
+        nome = f["caminho"].rsplit("/", 1)[-1]
+        caminho = f"{a['entrada']}/{f['caminho']}"
+        n = nome.lower()
+        try:
+            if n.endswith(".qvs"):
+                return "qvs", nome[:-4], (ler_arquivo(caminho) or b"").decode("utf-8", errors="replace")
+            if n.endswith("_medidas.json") or n.endswith("_pastas.json"):
+                return "json", nome, (ler_arquivo(caminho) or b"").decode("utf-8", errors="replace")
+            if n.endswith(".qvd"):
+                inicio = ler_inicio(caminho)
+                if b"</QvdTableHeader>" not in inicio and f["bytes"] > len(inicio):
+                    inicio = ler_inicio(caminho, 4 * 1048576)
+                return "qvd", nome, {"bytes": f["bytes"], "inicio": inicio}
+            if n.endswith(".csv"):
+                return "csv", nome, None
+            return None
+        except Exception as erro:
+            raise HTTPException(503, f"Não foi possível ler {caminho} para a validação: {erro}") from erro
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for item in ex.map(ler, arquivos):
+            if not item:
+                continue
+            tipo, nome, valor = item
+            {"qvs": scripts, "json": jsons, "qvd": qvds}.get(tipo, {}).__setitem__(nome, valor) if tipo != "csv" else csvs.append(nome)
+    nomes = {"bronze": a["bronze"], "catalogo": a["catalogo"], "gold": f"{a['prefixo']}_gold", "silver": f"{a['prefixo']}_silver",
+             "modelo": amb.get("schema_modelo") if escopo == "dashboards" and estrategia == "existente" else None}
+    try:
+        r = qe.analisar(scripts, jsons, qvds, csvs, escopo, estrategia, a["modo"], cfg.get("conversao"), nomes)
+    except ValueError as erro:
+        raise HTTPException(409, str(erro)) from erro
+    if escopo == "dashboards" and estrategia == "existente" and a["modo"] != "demo":
+        modelo = amb.get("schema_modelo")
+        if not modelo or modelo.count(".") != 1:
+            r["requisitos"].append({"grupo": "Modelo no Databricks", "item": "Schema do modelo", "ok": False, "nivel": "bloqueio",
+                                    "mensagem": "Informe o catálogo e o schema onde as tabelas do modelo (fatos e dimensões) já estão."})
+        else:
+            cat, sch = modelo.split(".")
+            try:
+                linhas = sql(f"SELECT table_name, column_name FROM {iso.identificador(cat, 'Catálogo')}.information_schema.columns WHERE table_schema = :s", {"s": sch})
+            except HTTPException as erro:
+                linhas = None
+                r["requisitos"].append({"grupo": "Modelo no Databricks", "item": modelo, "ok": False, "nivel": "bloqueio",
+                                        "mensagem": f"Não foi possível ler {modelo}. O app precisa de USE CATALOG, USE SCHEMA e SELECT nesse schema ({erro.detail})."[:400]})
+            if linhas is not None:
+                tabelas = {}
+                for l in linhas:
+                    tabelas.setdefault(l["table_name"], []).append(l["column_name"])
+                qvds_app = [q for ap in r["apps"] for q in ap["qvds_lidos"]]
+                campos = [c for arq, txt in jsons.items() if arq.endswith("_medidas.json") for c in qe.campos_das_medidas(json.loads(txt))]
+                r["requisitos"] += qe.validar_modelo_existente(qvds_app, tabelas, campos)
+        r["bloqueios"] = [x["mensagem"] for x in r["requisitos"] if x["nivel"] == "bloqueio"]
+        r["ok"] = not r["bloqueios"]
+    return r
+
+
 class ConferenciaEntrada(BaseModel):
     configuracao: dict | None = None
 
 
+@app.post("/api/entrada/analise")
+def analise_entrada(d: ConferenciaEntrada):
+    return analisar_entrada(d.configuracao)
+
+
 @app.post("/api/entrada/conferir")
 def conferir_destino(d: ConferenciaEntrada):
-    return conferir_entrada(d.configuracao)
+    return conferir_entrada(d.configuracao, incluir_analise=True)
 
 
 def exigir_ocioso():
@@ -378,7 +478,19 @@ def contexto(request: Request):
             "job_url": f"{host}/jobs/{JOB_ID}", "host": host, "usuario": usuario(request), "endpoint": ENDPOINT,
             "passos": PASSOS, "entrada": a["pastas"], "modo": cfg.get("ambiente", {}).get("modo", "cliente"),
             "estrategia_ingestao": cfg.get("ambiente", {}).get("estrategia_ingestao"),
-            "schema_bronze": cfg.get("ambiente", {}).get("schema_bronze"), "erro_isolamento": erro}
+            "schema_bronze": cfg.get("ambiente", {}).get("schema_bronze"), "erro_isolamento": erro,
+            **_escopo_contexto(cfg)}
+
+
+def _escopo_contexto(cfg):
+    try:
+        escopo = qe.escopo_de(cfg)
+    except ValueError:
+        escopo = "completo"
+    modo, estrategia = cfg.get("ambiente", {}).get("modo", "cliente"), estrategia_de(cfg)
+    return {"escopo": escopo, "escopo_rotulo": qe.ESCOPOS[escopo], "estrategia": estrategia,
+            "schema_modelo": cfg.get("ambiente", {}).get("schema_modelo"),
+            "passos_permitidos": qe.passos_permitidos(escopo, modo, estrategia)}
 
 
 @app.get("/api/visao")
@@ -430,13 +542,41 @@ def prereqs():
     if ent_vol:
         check("Volume de entrada do cliente", lambda: f"{sum(1 for _ in w.files.list_directory_contents(ent_vol))} itens em {ent_vol}",
               f"Dar READ VOLUME (e WRITE VOLUME, se for enviar pelo app) em {ent_vol} ao service principal do app, e USE CATALOG / USE SCHEMA nos pais.")
-    check("Modelo de IA disponível", lambda: f"{ENDPOINT}: {w.serving_endpoints.get(ENDPOINT).state.ready.value}",
-          "Adicionar o endpoint de foundation model como recurso do app (Can query) e conferir se está READY.")
+    check("Modelo de IA disponível", testar_modelo,
+          "Adicionar o endpoint de foundation model como recurso do app (Can query). Se o workspace exigir o Unity Gateway, "
+          "dar EXECUTE no serviço system.ai correspondente a quem executa o job.")
     check("Job do acelerador", lambda: f"{w.jobs.get(JOB_ID).settings.name} ({JOB_ID})",
           "Adicionar o job como recurso do app com permissão Can manage run.")
     check("Configuração efetiva", lambda: "lida de config/efetiva.json" if ler_arquivo(f"{VOL_CONFIG}/config/efetiva.json") else (_ for _ in ()).throw(Exception("arquivo ainda não gerado")),
           "Executar o passo 01: ele grava a configuração efetiva no volume.")
     return checks
+
+
+def nome_gateway(endpoint: str) -> str:
+    """Mesma regra do passo 05 (qlik_conversor.nome_gateway)."""
+    if endpoint.count(".") == 2:
+        return endpoint
+    return "system.ai." + (endpoint[len("databricks-"):] if endpoint.startswith("databricks-") else endpoint)
+
+
+def testar_modelo() -> str:
+    """Chamada real de 1 token: 'READY' não basta quando o workspace bloqueia o pay-per-token direto."""
+    corpo = {"messages": [{"role": "user", "content": "ok"}], "max_tokens": 1}
+    if ENDPOINT.count(".") != 2:
+        try:
+            w.api_client.do("POST", f"/serving-endpoints/{ENDPOINT}/invocations", body=corpo)
+            return f"{ENDPOINT}: respondeu"
+        except Exception as e:
+            if "unity gateway" not in str(e).lower():
+                raise
+    servico = nome_gateway(ENDPOINT)
+    try:
+        w.api_client.do("POST", "/ai-gateway/mlflow/v1/chat/completions", body={**corpo, "model": servico})
+        acesso = "o app também tem acesso"
+    except Exception:
+        acesso = "o service principal do app não tem EXECUTE, o que não impede o job"
+    return (f"pay-per-token desligado neste workspace: o passo 05 usa o Unity Gateway ({servico}). "
+            f"Quem executa o job precisa de EXECUTE nesse serviço; {acesso}.")
 
 
 # --------------------------------------------------------------------------- configuração
@@ -504,6 +644,17 @@ def coleta():
         {"item": "Cabeçalhos ou QVDs (.qvd)", "ok": bool(qvds), "dica": f"{len(qvds)} arquivo(s). Só o cabeçalho XML já basta para linhagem e contagem; o QVD completo é usado como baseline da paridade."},
         {"item": "Medidas mestras dos apps (_medidas.json)", "ok": bool(medidas), "dica": f"{len(medidas)} app(s). Necessário para metric views e paridade N4."},
     ]
+    pastas = [a for a in arquivos["apps"] if a["nome"].endswith("_pastas.json")]
+    apps_medidas = {a["nome"][:-len("_medidas.json")] for a in medidas}
+    for p in pastas:
+        try:
+            j = qd.carregar_pastas(ler_arquivo(f"{DIRS['apps']}/{p['nome']}"))
+            n_obj = sum(len(x.get("objetos") or []) for x in j["pastas"])
+            validacoes.append({"item": p["nome"], "ok": j["app"] in apps_medidas,
+                               "dica": f"{len(j['pastas'])} pasta(s), {n_obj} objeto(s) para o dashboard AI/BI (passo 09)"
+                                       + ("" if j["app"] in apps_medidas else f" · falta {j['app']}_medidas.json com as medidas mestras usadas")})
+        except Exception as e:
+            validacoes.append({"item": p["nome"], "ok": False, "dica": f"Export de pastas inválido: {e}"})
     for m in medidas:
         conteudo = ler_arquivo(f"{DIRS['apps']}/{m['nome']}")
         try:
@@ -525,7 +676,7 @@ def _destino(nome: str) -> str | None:
         return "scripts"
     if n.endswith(".qvd"):
         return "qvd"
-    if n.endswith("_medidas.json") or n.startswith("hypercube"):
+    if n.endswith("_medidas.json") or n.endswith("_pastas.json") or n.startswith("hypercube"):
         return "apps"
     if n.endswith(".csv") and "invent" in n:
         return "inventario"
@@ -686,7 +837,7 @@ def planejar_copia_entrada(origem):
     if total > LIMITE_COPIA_ENTRADA:
         bloqueios.append("Cópia acima de 512 MB. Separe uma pasta menor; para QVDs maiores, use envio direto ao volume gerenciado exibido na Entrada.")
     if not arquivos:
-        bloqueios.append("Nenhum arquivo reconhecido na origem. Use .qvs, .qvd, _medidas.json ou .csv; scripts .txt devem ser preparados como .qvs.")
+        bloqueios.append("Nenhum arquivo reconhecido na origem. Use .qvs, .qvd, _medidas.json, _pastas.json ou .csv; scripts .txt devem ser preparados como .qvs.")
     if ignorados:
         avisos.append("Há arquivos não suportados que não serão copiados. TXT, XLSX e ZIP na origem não são convertidos nem descompactados automaticamente.")
     if not destino["preparado"]:
@@ -763,9 +914,21 @@ def _estado_tarefa(t):
     return st.life_cycle_state.value if st.life_cycle_state else None
 
 
+def _ultimas_tentativas(tasks):
+    """O Jobs repete uma task que falha (retentativa automática); cada tentativa vem como item próprio.
+    Para o progresso, vale só a última tentativa de cada passo."""
+    ultima = {}
+    for t in tasks or []:
+        atual = ultima.get(t.task_key)
+        if atual is None or (t.attempt_number or 0) >= (atual.attempt_number or 0):
+            ultima[t.task_key] = t
+    return list(ultima.values())
+
+
 def _resumo_run(r):
     tarefas = sorted([{"passo": t.task_key, "estado": _estado_tarefa(t), "segundos": round((t.execution_duration or 0) / 1000),
-                       "inicio": t.start_time} for t in (r.tasks or [])], key=lambda x: x["passo"])
+                       "inicio": t.start_time, "tentativas": (t.attempt_number or 0) + 1} for t in _ultimas_tentativas(r.tasks)],
+                     key=lambda x: x["passo"])
     selecionadas = [t for t in tarefas if t["estado"] not in ("EXCLUDED", "DISABLED")]
     concluidas = [t for t in selecionadas if t["estado"] in ("SUCCESS", "FAILED", "SKIPPED", "UPSTREAM_FAILED", "CANCELED", "TIMEDOUT")]
     atual = next((t for t in selecionadas if t["estado"] in ("RUNNING", "PENDING", "QUEUED", "BLOCKED", "TERMINATING")), None)
@@ -809,7 +972,7 @@ def executar_conferido(request, e):
         a = ativas[0]
         raise HTTPException(409, f"Já existe uma execução em andamento ({a['run_id']}). Acompanhe por aqui ou cancele antes de iniciar outra.")
     cfg = config_efetiva()
-    rel = conferir_entrada(cfg)
+    rel = conferir_entrada(cfg, incluir_analise=True)
     try:
         iso.exigir_confirmacao(rel, e.conferencia_id, e.confirmado)
     except ValueError as erro:
@@ -820,17 +983,25 @@ def executar_conferido(request, e):
     passos = [p for p in (e.passos if e.passos is not None else PASSOS) if p in PASSOS]
     if not passos:
         raise HTTPException(400, "Selecione ao menos um passo válido.")
+    permitidos = rel["analise"]["passos"]
+    if e.passos is None:
+        passos = [p for p in passos if p in permitidos]
+    fora = [p for p in passos if p not in permitidos]
+    if fora:
+        raise HTTPException(409, f"Fora do escopo {qe.ESCOPOS[qe.escopo_de(cfg)]} com os dados escolhidos: {', '.join(p[:2] for p in fora)}. "
+                                 "Troque o escopo ou a origem dos dados na Entrada de dados.")
     estrategia = cfg.get("ambiente", {}).get("estrategia_ingestao")
     if a["modo"] == "cliente" and estrategia is not None and rel["total"] == 0:
         raise HTTPException(409, "Entrada vazia. Envie ou copie os arquivos do Qlik e revise o pacote antes de executar.")
     if a["modo"] == "cliente" and estrategia == "planejar" and any(p in passos for p in PASSOS[5:]):
         raise HTTPException(409, "No planejamento de ingestão, execute somente 01, 03, 04 e 05. Publicação, semântica e paridade exigem origens carregadas e mapeadas no Bronze; upload de arquivos não faz essa ingestão.")
-    if a["modo"] == "cliente" and estrategia == "existente" and not cfg.get("ambiente", {}).get("schema_bronze"):
-        raise HTTPException(409, "Informe o catálogo e schema das tabelas já ingeridas. O catálogo dos arquivos não é o schema dos dados Bronze.")
-    if a["modo"] == "cliente":
-        passos = [p for p in passos if p != "02_simular_ambiente_qlik"]
+    campo_dados = "schema_modelo" if qe.escopo_de(cfg) == "dashboards" else "schema_bronze"
+    if a["modo"] == "cliente" and estrategia == "existente" and not cfg.get("ambiente", {}).get(campo_dados):
+        raise HTTPException(409, "Informe o catálogo e schema das tabelas já ingeridas. O catálogo dos arquivos não é o schema dos dados Bronze."
+                            if campo_dados == "schema_bronze" else "Informe o catálogo e schema das tabelas do modelo (fatos e dimensões).")
+    # no desenvolvimento, o 02 só roda para carregar os QVDs como tabelas; a regra já está em passos_permitidos
     if not passos:
-        raise HTTPException(409, "Simulação não é permitida no ambiente do cliente.")
+        raise HTTPException(409, "Selecione ao menos um passo do escopo.")
     if "01_preparar_ambiente" not in passos and rel["marcador"] != iso.vinculo(a):
         raise HTTPException(409, "Inclua o passo 01 para vincular a entrada conferida antes de processá-la.")
     params = {"catalogo": CATALOGO_INSTALACAO, "prefixo_schema": PREFIXO,
@@ -879,7 +1050,7 @@ def execucoes():
     for r in w.jobs.list_runs(job_id=JOB_ID, limit=8, expand_tasks=True):
         tarefas = sorted([{"passo": t.task_key, "estado": (t.state.result_state.value if t.state and t.state.result_state else
                                                             (t.state.life_cycle_state.value if t.state and t.state.life_cycle_state else None)),
-                           "segundos": round((t.execution_duration or 0) / 1000)} for t in (r.tasks or [])], key=lambda x: x["passo"])
+                           "segundos": round((t.execution_duration or 0) / 1000)} for t in _ultimas_tentativas(r.tasks)], key=lambda x: x["passo"])
         out.append({"run_id": r.run_id, "inicio": r.start_time, "fim": r.end_time,
                     "estado": r.state.result_state.value if r.state and r.state.result_state else (r.state.life_cycle_state.value if r.state else None),
                     "parametros": {p.name: (p.value if p.value is not None else p.default) for p in (r.job_parameters or [])},
@@ -916,8 +1087,15 @@ def linhagem():
                        FROM {C}.lin_medida_completa GROUP BY ALL ORDER BY app, medida_qlik""",
         "scripts": f"SELECT script, papel, linhas, score, classe, size(alertas) AS alertas FROM {C}.lin_script ORDER BY score DESC",
         "alertas": f"SELECT script, tipo, detalhe FROM {C}.lin_alerta ORDER BY script, tipo",
+        "paineis": f"SELECT app, nome, dashboard_id, objetos, convertidos, com_ressalva, pendentes FROM {C}.dash_painel",
+        "widgets": f"SELECT * FROM {C}.dash_objeto",
     })
     arestas, qvds, medidas, scripts, alertas = r["arestas"], r["qvds"], r["medidas"], r["scripts"], r["alertas"]
+    paineis, widgets = r["paineis"], r["widgets"]
+    widgets.sort(key=lambda o: (o.get("app") or "", int(o["ordem"]) if o.get("ordem") not in (None, "") else 0))
+    for p in paineis:
+        if p.get("dashboard_id"):
+            p["url"] = link(f"/sql/dashboardsv3/{p['dashboard_id']}")
 
     def no(x):
         return "n_" + "".join(ch if ch.isalnum() else "_" for ch in x)
@@ -929,7 +1107,13 @@ def linhagem():
         linhas.append(f"  {o} --> {d}")
     for q in qvds:
         linhas.append(f"  style {no(q['qvd'])} fill:{cores.get(q['camada_destino'], '#FFFFFF')},color:#1B3139")
-    return {"mermaid": "\n".join(linhas) if arestas else None, "qvds": qvds, "medidas": medidas, "scripts": scripts, "alertas": alertas}
+    for p in paineis:
+        d = no("dash_" + p["app"])
+        rotulo = f"Dashboard AI/BI: {p.get('nome') or p['app']}"
+        linhas.append(f'  {no(p["app"])}{{{{"{p["app"]}"}}}} --> {d}(["{rotulo}"])')
+        linhas.append(f"  style {d} fill:#E5DBFF,color:#1B3139")
+    return {"mermaid": "\n".join(linhas) if arestas else None, "qvds": qvds, "medidas": medidas, "scripts": scripts, "alertas": alertas,
+            "paineis": paineis, "widgets": widgets}
 
 
 # --------------------------------------------------------------------------- conversão e revisão
@@ -1025,6 +1209,24 @@ def semantica():
         "acesso": (f"SELECT grupo_idp, usuario_qlik, concat_ws(', ', sort_array(collect_set(valor_liberado))) AS valores FROM {C}.gov_acesso_regional_efetivo GROUP BY ALL ORDER BY grupo_idp"),
         "glossario": (f"SELECT app, termo, tipo, definicao, formula_qlik, objeto, status FROM {C}.doc_glossario ORDER BY app, tipo, termo"),
     })
+
+
+@app.get("/api/dashboards")
+def dashboards():
+    C, CATALOGO, VOL = contexto_dados()
+    r = paralelo({
+        "paineis": f"""SELECT app, nome, dashboard_id, url, estado, objetos, convertidos, com_ressalva, pendentes, cobertura, publicado_em, ts
+                       FROM {C}.dash_painel ORDER BY app""",
+        "objetos": f"SELECT * FROM {C}.dash_objeto",
+    })
+    # ordem das pastas e objetos como no Qlik; tabelas antigas, sem a coluna ordem, caem na ordem alfabética
+    r["objetos"].sort(key=lambda o: (o.get("app") or "", int(o["ordem"]) if o.get("ordem") not in (None, "") else 0, o.get("pasta") or "", o.get("objeto_id") or ""))
+    for p in r["paineis"]:
+        if p.get("dashboard_id"):
+            p["url"] = link(f"/sql/dashboardsv3/{p['dashboard_id']}")
+            if p.get("publicado_em"):
+                p["url_publicado"] = link(f"/sql/dashboardsv3/{p['dashboard_id']}/published")
+    return r
 
 
 @app.get("/api/eventos")
@@ -1153,6 +1355,20 @@ def download_glossario():
             z.writestr(d["nome"], ler_arquivo(f"{VOL}/saida/docs/{d['nome']}") or b"")
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=glossario.zip"})
+
+
+@app.get("/api/download/dashboards")
+def download_dashboards():
+    C, CATALOGO, VOL = contexto_dados()
+    arquivos = [f for f in _listar(f"{VOL}/saida/dashboards") if f["nome"].endswith(".lvdash.json")]
+    if not arquivos:
+        raise HTTPException(404, "Nenhum dashboard gerado ainda. Execute o passo 09.")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for a in arquivos:
+            z.writestr(a["nome"], ler_arquivo(f"{VOL}/saida/dashboards/{a['nome']}") or b"")
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/zip", headers={"Content-Disposition": "attachment; filename=dashboards_aibi.zip"})
 
 
 @app.exception_handler(HTTPException)

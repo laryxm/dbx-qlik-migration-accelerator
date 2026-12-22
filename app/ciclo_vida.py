@@ -118,6 +118,16 @@ def anotar_pipeline(w, a, pipeline_id):
         gravar(w.files, f"{a['volume']}/{REGISTRO}", registro)
 
 
+def anotar_dashboard(w, a, dashboard_id):
+    """Dashboards AI/BI criados pelo passo 09 na demo entram no registro de procedência."""
+    registro = iso.ler_json_sdk(w.files, f"{a['volume']}/{REGISTRO}")
+    if not registro:
+        return
+    if dashboard_id not in registro.setdefault("dashboards", []):
+        registro["dashboards"].append(dashboard_id)
+        gravar(w.files, f"{a['volume']}/{REGISTRO}", registro)
+
+
 def _id(info, campos):
     for nome in campos:
         if info.get(nome) is not None:

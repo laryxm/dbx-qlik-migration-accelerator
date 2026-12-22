@@ -10,6 +10,7 @@ MARCADOR = ".qlik-ambiente.json"
 ARQUIVOS_DEMO = {
     "EXT_ERP_Saude.qvs", "TRF_CustoAssistencial.qvs", "TRF_Sinistralidade.qvs",
     "APP_PainelCustoAssistencial.qvs", "APP_PainelCustoAssistencial_medidas.json",
+    "APP_PainelCustoAssistencial_pastas.json",
     "EXT_ContaMedicaItem.qvd", "EXT_Reembolso.qvd", "EXT_Procedimento.qvd",
     "EXT_Beneficiario.qvd", "EXT_Prestador.qvd", "EXT_Mensalidade.qvd",
     "FatoCustoAssistencial.qvd", "FatoSinistralidade.qvd", "DimProcedimento.qvd",

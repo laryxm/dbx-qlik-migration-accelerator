@@ -4,7 +4,7 @@
 # Ordem de precedência da configuração:
 #   1. config/acelerador.yml (padrão, vem no pacote)
 #   2. /Volumes/<catalogo>/<prefixo>_ctrl/arquivos/config/acelerador.json (gravado pelo app)
-#   3. parâmetros do job ou widgets: catalogo, prefixo_schema, onda, modo, modelo, app_nome, execucao_id
+#   3. parâmetros do job ou widgets: catalogo, prefixo_schema, onda, modo, modelo, app_nome, warehouse_id, execucao_id
 
 import json, os, uuid, copy
 import yaml
@@ -48,6 +48,7 @@ CFG["ambiente"]["onda"] = _widget("onda", CFG["ambiente"]["onda"])
 CFG["ambiente"]["modo"] = _widget("modo", None) or CFG["ambiente"].get("modo", "cliente")
 CFG["ia"]["endpoint"] = _widget("modelo", CFG["ia"]["endpoint"])
 APP_NOME = _widget("app_nome", None)
+WAREHOUSE_ID = _widget("warehouse_id", None)      # warehouse dos dashboards AI/BI (passo 09)
 APENAS_PREPARAR = str(_widget("apenas_preparar", "false")).lower() == "true"
 CONFERENCIA_ENTRADA = _widget("conferencia_entrada", None)
 CATALOGO_INSTALACAO, VOLUME_CONFIG, PREFIXO_INSTALACAO = CATALOG, VOLUME, PREFIXO
@@ -123,4 +124,21 @@ def tags_sql(kind, name):
 import acel_ctrl
 CTRL = acel_ctrl.Controle(spark, C, EXECUCAO_ID, ONDA)
 
+# O que migrar: fluxo de dados, fluxo + dashboards ou só dashboards (Entrada de dados).
+import qlik_entrada as qe
+ESCOPO = qe.escopo_de(CFG)
+ESTRATEGIA = ("qvd" if ESCOPO == "dashboards" else "existente") if MODO == "demo" else \
+             (AMB.get("estrategia_ingestao") or ("existente" if AMB.get("schema_bronze") else "planejar"))
+# Onde estão as tabelas do modelo que as metric views leem. No "só dashboards" com modelo já publicado,
+# é o schema informado (só leitura); nos demais casos, o Gold do acelerador. Metric views sempre no Gold do acelerador.
+GOLD_FONTE = AMB["schema_modelo"] if (ESCOPO == "dashboards" and MODO == "cliente" and ESTRATEGIA == "existente"
+                                       and AMB.get("schema_modelo")) else f"{CATALOG}.{SCH_GOLD}"
+
+def sair_se_fora_do_escopo(passo):
+    if passo not in qe.passos_permitidos(ESCOPO, MODO, ESTRATEGIA):
+        CTRL.evento(passo, f"fora do escopo {qe.ESCOPOS[ESCOPO]} (dados: {ESTRATEGIA}): passo não executado", nivel="aviso")
+        CTRL.gravar()
+        dbutils.notebook.exit(f"fora do escopo {ESCOPO}")
+
+print(f"Escopo {ESCOPO} · dados {ESTRATEGIA} · modelo {GOLD_FONTE}")
 print(f"Catálogo {CATALOG} · prefixo {PREFIXO} · modo {MODO} · onda {ONDA} · bronze {BRONZE_FQN} · modelo {LLM_ENDPOINT} · execução {EXECUCAO_ID}")

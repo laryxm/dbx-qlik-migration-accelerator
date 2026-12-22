@@ -1,0 +1,70 @@
+{
+  "app": "APP_PainelCustoAssistencial",
+  "titulo": "Painel de Custo Assistencial",
+  "origem": "Engine API GetObjects(sheet) + GetProperties dos objetos (export simulado)",
+  "grade": {"colunas": 24, "linhas": 12},
+  "pastas": [
+    {
+      "id": "s01",
+      "titulo": "Visão geral",
+      "descricao": "Custo, glosa e beneficiários atendidos por competência e tipo de guia.",
+      "objetos": [
+        {"id": "f01", "tipo": "filterpane", "titulo": "Filtros", "dimensoes": ["Competência", "Tipo Guia"],
+         "posicao": {"col": 0, "row": 0, "colspan": 24, "rowspan": 1}},
+        {"id": "k01", "tipo": "kpi", "titulo": "Custo Assistencial", "medidas": [{"ref": "m01"}],
+         "posicao": {"col": 0, "row": 1, "colspan": 6, "rowspan": 2}},
+        {"id": "k02", "tipo": "kpi", "titulo": "Glosa %", "medidas": [{"ref": "m03"}],
+         "posicao": {"col": 6, "row": 1, "colspan": 6, "rowspan": 2}},
+        {"id": "k03", "tipo": "kpi", "titulo": "Beneficiários Atendidos", "medidas": [{"ref": "m05"}],
+         "posicao": {"col": 12, "row": 1, "colspan": 6, "rowspan": 2}},
+        {"id": "k04", "tipo": "kpi", "titulo": "Custo per Capita", "medidas": [{"ref": "m06", "formato": "moeda"}],
+         "posicao": {"col": 18, "row": 1, "colspan": 6, "rowspan": 2}},
+        {"id": "g01", "tipo": "linechart", "titulo": "Custo e valor apresentado por competência",
+         "dimensoes": ["Competência"], "medidas": [{"ref": "m01"}, {"ref": "m02"}],
+         "posicao": {"col": 0, "row": 3, "colspan": 14, "rowspan": 5}},
+        {"id": "g02", "tipo": "barchart", "titulo": "Custo por tipo de guia",
+         "dimensoes": ["Tipo Guia"], "medidas": [{"ref": "m01"}],
+         "posicao": {"col": 14, "row": 3, "colspan": 10, "rowspan": 5}},
+        {"id": "g03", "tipo": "piechart", "titulo": "Custo por origem",
+         "dimensoes": ["ORIGEM"], "medidas": [{"ref": "m01"}],
+         "posicao": {"col": 0, "row": 8, "colspan": 8, "rowspan": 4}},
+        {"id": "t01", "tipo": "table", "titulo": "Resumo por tipo de guia",
+         "dimensoes": ["Tipo Guia"],
+         "medidas": [{"ref": "m01"}, {"ref": "m02"}, {"ref": "m03"}, {"expressao": "Sum(VL_GLOSA)", "rotulo": "Valor Glosado"}],
+         "posicao": {"col": 8, "row": 8, "colspan": 16, "rowspan": 4}}
+      ]
+    },
+    {
+      "id": "s02",
+      "titulo": "Sinistralidade",
+      "descricao": "Custo sobre a receita de mensalidades.",
+      "objetos": [
+        {"id": "k05", "tipo": "kpi", "titulo": "Sinistralidade", "medidas": [{"ref": "m09"}],
+         "posicao": {"col": 0, "row": 0, "colspan": 8, "rowspan": 2}},
+        {"id": "k06", "tipo": "kpi", "titulo": "Receita de Mensalidades", "medidas": [{"ref": "m10"}],
+         "posicao": {"col": 8, "row": 0, "colspan": 8, "rowspan": 2}},
+        {"id": "x01", "tipo": "gauge", "titulo": "Meta de sinistralidade", "medidas": [{"ref": "m09"}],
+         "posicao": {"col": 16, "row": 0, "colspan": 8, "rowspan": 2}},
+        {"id": "g04", "tipo": "linechart", "titulo": "Sinistralidade por competência",
+         "dimensoes": ["Competência"], "medidas": [{"ref": "m09"}],
+         "posicao": {"col": 0, "row": 2, "colspan": 24, "rowspan": 5}}
+      ]
+    },
+    {
+      "id": "s03",
+      "titulo": "Detalhe",
+      "objetos": [
+        {"id": "p01", "tipo": "pivot-table", "titulo": "Custo por competência e tipo de guia",
+         "dimensoes": ["Competência", "Tipo Guia"], "medidas": [{"ref": "m01"}], "linhas_pivot": 1,
+         "posicao": {"col": 0, "row": 0, "colspan": 16, "rowspan": 6}},
+        {"id": "x02", "tipo": "map", "titulo": "Custo por regional",
+         "dimensoes": ["CD_REGIONAL"], "medidas": [{"ref": "m01"}],
+         "localizacao": {"latitude": "NR_LATITUDE", "longitude": "NR_LONGITUDE"},
+         "posicao": {"col": 16, "row": 0, "colspan": 8, "rowspan": 6}},
+        {"id": "x03", "tipo": "text-image", "titulo": "Nota",
+         "texto": "Valores liberados após auditoria. Atualizado em $(=Date(ReloadTime()))",
+         "posicao": {"col": 0, "row": 6, "colspan": 24, "rowspan": 1}}
+      ]
+    }
+  ]
+}

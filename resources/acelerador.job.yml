@@ -2,7 +2,7 @@ resources:
   jobs:
     acelerador_fluxo:
       name: ${var.app_nome}-fluxo
-      description: "Acelerador de migração Qlik para Databricks: inventário, linhagem, conversão com IA, publicação, semântica e paridade. Use pelo app ${var.app_nome}."
+      description: "Acelerador de migração Qlik para Databricks: inventário, linhagem, conversão com IA, publicação, semântica, paridade e dashboards AI/BI. Use pelo app ${var.app_nome}."
       max_concurrent_runs: 1
       tags:
         gerado_por: dbx-qlik-migration-accelerator
@@ -25,6 +25,8 @@ resources:
           default: ${var.modelo}
         - name: app_nome
           default: ${var.app_nome}
+        - name: warehouse_id
+          default: ${var.warehouse_id}
         - name: execucao_id
           default: "{{job.run_id}}"
       tasks:
@@ -59,3 +61,7 @@ resources:
           depends_on: [{task_key: 07_semantica_seguranca}]
           notebook_task:
             notebook_path: ../src/08_paridade.py
+        - task_key: 09_dashboards_aibi
+          depends_on: [{task_key: 08_paridade}]
+          notebook_task:
+            notebook_path: ../src/09_dashboards_aibi.py

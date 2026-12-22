@@ -12,6 +12,11 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Escopo da migração
+sair_se_fora_do_escopo("04_linhagem")
+
+# COMMAND ----------
+
 # DBTITLE 1,Ler scripts e cabeçalhos
 _etapa = CTRL.etapa("04_linhagem"); _etapa.__enter__()
 import os, json
@@ -95,7 +100,7 @@ for a in analises.values():
     for p in a["qvds_produzidos"]:
         produtor[p["qvd"]] = (a["script"], a["papel"], p)
 
-if not produtor:
+if not produtor and ESCOPO != "dashboards":
     raise ValueError(
         f"Nenhum QVD produzido foi identificado nos {len(analises)} scripts .qvs de {DIR_SCRIPTS}. "
         "Se enviou somente o script de consumo do app, inclua também os scripts de extração/transformação "
@@ -125,7 +130,7 @@ def destino(qvd, papel, p):
         return "bronze", f"{BRONZE_FQN}.{CONV['prefixo_tabela_bronze']}{qp.snake(tabela)}"
     base = qvd[:-4]
     camada = "gold" if base.lower().startswith(tuple(x.lower() for x in CONV["prefixos_qvd_gold"])) else "silver"
-    return camada, f"{CATALOG}.{SCH_GOLD if camada == 'gold' else SCH_SILVER}.{qp.snake(base)}"
+    return camada, f"{GOLD_FONTE if camada == 'gold' else CATALOG + '.' + SCH_SILVER}.{qp.snake(base)}"
 
 prof_cache = {}
 def profundidade(qvd):
@@ -155,6 +160,19 @@ for a in analises.values():
         for q in a["qvds_lidos"]:
             arestas.append(Row(origem=q, tipo_origem="QVD", destino=a["script"], tipo_destino="APP", script=a["script"]))
 
+if ESCOPO == "dashboards":
+    # só dashboards: os QVDs que o app lê são as tabelas do modelo, mesmo sem os scripts que os gravam
+    for a in analises.values():
+        if a["papel"] != "app":
+            continue
+        for q in a["qvds_lidos"]:
+            if q in produtor:
+                continue
+            h = headers.get(q, {})
+            linhas_qvd.append(Row(
+                qvd=q, script_produtor=None, papel_script=None, camada_destino="gold", objeto_destino=f"{GOLD_FONTE}.{qp.snake(q[:-4])}",
+                profundidade=1, fontes=[], campos_script=[], consumido_por=[a["script"]],
+                registros_header=h.get("registros"), lineage_header=h.get("lineage", []), qvd_fisico=q, versao_final=True))
 salvar_linhagem("lin_qvd", linhas_qvd)
 salvar_linhagem("lin_aresta", arestas)
 

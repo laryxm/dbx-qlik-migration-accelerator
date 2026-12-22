@@ -606,10 +606,23 @@ def parse_script(nome, texto):
 def parse_qvd_header(caminho, max_bytes=5_000_000):
     with open(caminho, "rb") as f:
         raw = f.read(max_bytes)
-    fim = raw.find(b"</QvdTableHeader>")
+    return parse_qvd_header_bytes(raw, caminho)
+
+
+FIM_CABECALHO_QVD = b"</QvdTableHeader>"
+
+
+def fim_cabecalho_qvd(raw):
+    """Posição logo após o cabeçalho XML, ou -1 se ele não estiver nos bytes lidos."""
+    fim = raw.find(FIM_CABECALHO_QVD)
+    return -1 if fim < 0 else fim + len(FIM_CABECALHO_QVD)
+
+
+def parse_qvd_header_bytes(raw, origem="QVD"):
+    fim = fim_cabecalho_qvd(raw)
     if fim < 0:
-        raise ValueError(f"Cabeçalho QVD não encontrado em {caminho}")
-    root = ET.fromstring(raw[: fim + len(b"</QvdTableHeader>")].decode("utf-8", errors="replace"))
+        raise ValueError(f"Cabeçalho QVD não encontrado em {origem}")
+    root = ET.fromstring(raw[:fim].decode("utf-8", errors="replace"))
     campos = []
     for fh in root.iter("QvdFieldHeader"):
         campos.append({

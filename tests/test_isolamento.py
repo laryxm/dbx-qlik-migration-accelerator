@@ -24,6 +24,16 @@ spec_ciclo = importlib.util.spec_from_file_location("ciclo_vida", ROOT / "src/ci
 ciclo = importlib.util.module_from_spec(spec_ciclo)
 sys.modules["ciclo_vida"] = ciclo
 spec_ciclo.loader.exec_module(ciclo)
+spec_dash = importlib.util.spec_from_file_location("qlik_dashboard", ROOT / "src/qlik_dashboard.py")
+qdash = importlib.util.module_from_spec(spec_dash)
+sys.modules["qlik_dashboard"] = qdash
+spec_dash.loader.exec_module(qdash)
+for _nome in ("qlik_parser", "qlik_entrada"):
+    if _nome not in sys.modules:
+        _spec = importlib.util.spec_from_file_location(_nome, ROOT / f"src/{_nome}.py")
+        _mod = importlib.util.module_from_spec(_spec)
+        sys.modules[_nome] = _mod
+        _spec.loader.exec_module(_mod)
 
 
 def config(modo="cliente"):
@@ -137,6 +147,9 @@ class IsolamentoPuro(unittest.TestCase):
     def test_modulos_distribuidos_identicos(self):
         self.assertEqual((ROOT / "src/isolamento.py").read_bytes(), (ROOT / "app/isolamento.py").read_bytes())
         self.assertEqual((ROOT / "src/ciclo_vida.py").read_bytes(), (ROOT / "app/ciclo_vida.py").read_bytes())
+        self.assertEqual((ROOT / "src/qlik_dashboard.py").read_bytes(), (ROOT / "app/qlik_dashboard.py").read_bytes())
+        for nome in ("qlik_parser.py", "qlik_entrada.py"):
+            self.assertEqual((ROOT / "src" / nome).read_bytes(), (ROOT / "app" / nome).read_bytes(), nome)
 
     def test_defaults_job_e_instalador_nao_forcam_demo(self):
         import yaml
@@ -198,6 +211,14 @@ class ArquivosFalsos:
         return None
 
 
+def analise_ok(caso, cfg=None):
+    cfg = cfg if cfg is not None else caso.cfg
+    qe = sys.modules["qlik_entrada"]
+    modo = (cfg.get("ambiente") or {}).get("modo", "cliente")
+    return {"ok": True, "bloqueios": [], "avisos": [], "requisitos": [],
+            "passos": qe.passos_permitidos(qe.escopo_de(cfg), modo, caso.mod.estrategia_de(cfg))}
+
+
 class ApiIsolada(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -219,7 +240,9 @@ class ApiIsolada(unittest.TestCase):
         self.patches = [patch.object(self.mod, "w", self.sdk),
                         patch.object(self.mod, "config_efetiva", side_effect=lambda: copy.deepcopy(self.cfg)),
                         patch.object(self.mod, "_ativas", return_value=[]),
-                        patch.object(self.mod, "registrar_evento"), patch.object(self.mod, "sql", return_value=[])]
+                        patch.object(self.mod, "registrar_evento"), patch.object(self.mod, "sql", return_value=[]),
+                        # a leitura dos arquivos tem testes próprios (test_entrada_validacao); aqui só os passos do escopo
+                        patch.object(self.mod, "analisar_entrada", side_effect=lambda cfg=None, arquivos=None: analise_ok(self, cfg))]
         for p in self.patches: p.start()
         self.addCleanup(lambda: [p.stop() for p in reversed(self.patches)])
 
